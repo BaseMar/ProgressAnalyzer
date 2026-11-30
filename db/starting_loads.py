@@ -11,12 +11,9 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from db.migrations.v008_starting_loads import define_table
 from db.read_cache import has_table, read_cached
 from metrics.plan_performance import comparison_context
-from models.progression import SetGoal
+from models.progression import MANUAL_START_REASONS, SetGoal
 
 starting_loads = define_table(MetaData())
-MANUAL_START_REASONS = frozenset(
-    {"no_history", "no_normal_baseline", "manual_start", "changed_set_count", "history_gap"}
-)
 
 
 def starting_load_storage_ready(engine):

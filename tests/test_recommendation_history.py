@@ -419,7 +419,7 @@ NextWorkoutView(st.session_state['manager'], st.session_state['names']).render(
     app.selectbox(key=f"next_workout_{plan.plan_id}").select(f"{slot.day_id}:{next_day}").run()
     assert not app.exception
     html = "\n".join(item.value for item in app.markdown)
-    assert "Seated Cable Row" in html and "Choose starting load" in html
+    assert "Seated Cable Row" in html and "Starting loads needed" in html
     assert "Based on:" not in html
     assert f"{thursday:%d %b %Y} · Upper B" not in html
     assert f"{monday:%d %b %Y} · Upper A" not in html

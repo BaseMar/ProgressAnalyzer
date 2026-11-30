@@ -1,58 +1,165 @@
-"""Shared target formatting for recommendation cards and analytical actions."""
+"""Shared text for recommendation cards, workout notes and analytical summaries."""
+
+from models.progression import MANUAL_START_REASONS
 
 
-def goal_summary(recommendation):
-    """Keep uniform sets compact while preserving unequal per-set targets."""
-    goals = recommendation.goals
-    if not goals:
+def needs_starting_loads(item, block):
+    return (
+        not item.goals
+        and block.phase in ("normal", "unconfigured")
+        and item.reason_code in MANUAL_START_REASONS
+    )
+
+
+def empty_target_text(item, block):
+    """Label and explain an empty target using the editor's actual eligibility."""
+    if needs_starting_loads(item, block):
+        return "Starting loads needed", recommendation_note(item)
+
+    guidance = recommendation_note(item)
+    if item.reason_code == "incomplete_sets":
+        guidance = (
+            "The latest relevant workout is missing the working sets needed for this target. "
+            "Review the workout in History."
+        )
+    elif item.reason_code == "missing_rir":
+        guidance = "Complete the recorded RIR in History."
+    if block.phase == "deload":
+        if item.reason_code in ("no_normal_baseline", "manual_start"):
+            guidance = "A comparable ordinary execution is needed for this deload."
+        elif item.reason_code == "history_gap":
+            guidance = "The ordinary execution is too old to calculate a deload target."
+        return "No deload target available", guidance
+    return "Unavailable", guidance
+
+
+def plan_reference(planned):
+    unit = "reps" if planned.target_unit == "reps" else "s"
+    sets = "set" if planned.set_count == 1 else "sets"
+    text = f"{planned.set_count} {sets}, {quantity_range(planned.target_min, planned.target_max)} {unit}"
+    if planned.target_unit == "reps" and planned.target_rir is not None:
+        text += f"; RIR: {planned.target_rir}"
+    return text
+
+
+def quantity_range(minimum, maximum):
+    return str(minimum) if minimum == maximum else f"{minimum}–{maximum}"
+
+
+def goal_quantity(goal):
+    unit = "s" if goal.unit == "seconds" else "reps"
+    return f"{quantity_range(goal.minimum, goal.maximum)} {unit}"
+
+
+def goal_load(goal):
+    if goal.load_type == "manual_bodyweight":
+        return "choose added weight or assistance"
+    value = f"{goal.weight:g} kg" if goal.weight is not None else "choose load"
+    if goal.load_type in ("bodyweight", "assisted_bodyweight"):
+        value = (
+            f"bodyweight + {value}"
+            if goal.weight is not None
+            else "bodyweight · choose added weight"
+        )
+        if goal.load_type == "assisted_bodyweight":
+            assistance = (
+                f"{goal.assistance_kg:g} kg" if goal.assistance_kg is not None else "unknown"
+            )
+            value += f" · assistance {assistance}"
+    return value
+
+
+def goal_reserve(item):
+    if item.target_rir is None:
+        return ""
+    if item.target_rir_max is not None:
+        return f"RIR {item.target_rir}–{item.target_rir_max}"
+    return f"RIR ≥ {item.target_rir}"
+
+
+def goal_summary(item):
+    """Keep uniform loads compact while preserving unequal per-set targets."""
+    if not item.goals:
         return "Target not available yet"
-    quantities = [
-        str(item.minimum) if item.minimum == item.maximum else f"{item.minimum}–{item.maximum}"
-        for item in goals
-    ]
-    unit = "reps" if goals[0].unit == "reps" else "s"
-    if any(item.weight is None for item in goals):
-        label = " · ".join(
-            f"S{i}: load selected manually × {quantity} {unit}"
-            if item.weight is None
-            else f"S{i}: {item.weight:g} kg × {quantity} {unit}"
-            for i, (item, quantity) in enumerate(zip(goals, quantities), 1)
+    first = item.goals[0]
+    if (
+        first.load_type in ("legacy", "external")
+        and first.weight is not None
+        and all(
+            goal.weight == first.weight
+            and goal.unit == first.unit
+            and goal.load_type == first.load_type
+            for goal in item.goals
         )
-        return label + (
-            f" · RIR ≥ {recommendation.target_rir}" if recommendation.target_rir is not None else ""
-        )
-    if any(item.load_type in ("bodyweight", "assisted_bodyweight") for item in goals):
-        parts = []
-        for index, (item, quantity) in enumerate(zip(goals, quantities), 1):
-            setting = f"bodyweight + {item.weight:g} kg"
-            if item.load_type == "assisted_bodyweight":
-                setting += (
-                    f" · assistance {item.assistance_kg:g} kg"
-                    if item.assistance_kg is not None
-                    else " · assistance unknown"
-                )
-            parts.append(f"S{index}: {setting} × {quantity} {unit}")
-        label = " · ".join(parts)
-        if recommendation.target_rir is not None:
-            label += f" · RIR ≥ {recommendation.target_rir}"
-        return label
-    if all(item.weight == goals[0].weight for item in goals):
+    ):
+        quantities = [quantity_range(goal.minimum, goal.maximum) for goal in item.goals]
+        unit = "s" if first.unit == "seconds" else "reps"
         quantity = (
-            f"{len(goals)} × {quantities[0]}"
+            f"{len(item.goals)} × {quantities[0]}"
             if len(set(quantities)) == 1
             else " / ".join(quantities)
         )
-        load = f"{goals[0].weight:g} kg · " if goals[0].weight else ""
+        load = f"{goal_load(first)} · " if first.weight else ""
         label = f"{load}{quantity} {unit}"
     else:
         label = " · ".join(
-            f"S{index}: {item.weight:g} kg × {quantity} {unit}"
-            for index, (item, quantity) in enumerate(zip(goals, quantities), start=1)
+            f"S{index}: {goal_load(goal)} × {goal_quantity(goal)}"
+            for index, goal in enumerate(item.goals, 1)
         )
-    if recommendation.target_rir is not None:
-        label += (
-            f" · RIR {recommendation.target_rir}–{recommendation.target_rir_max}"
-            if recommendation.target_rir_max is not None
-            else f" · RIR ≥ {recommendation.target_rir}"
-        )
+    if reserve := goal_reserve(item):
+        label += f" · {reserve}"
+    if item.reason_code == "time_below_range":
+        label += f" · {recommendation_note(item)}"
     return label
+
+
+def recommendation_note(item):
+    if item.reason_code == "manual_start_selected":
+        return (
+            "Saved starting loads. Log and link the workout."
+            if item.reason.startswith("Saved starting loads.")
+            else "Starting loads for this preview. Log and link the workout."
+        )
+    notes = {
+        "one_more_rep": "Add one rep; keep each set's load and RIR.",
+        "upper_range_confirmed": "Every set reached the upper rep limit.",
+        "equalize_loads": "Bring lighter sets toward the first working load.",
+        "minimum_not_met": "Below the minimum: reduce the affected set by one step.",
+        "reduction_step_not_supported": "Choose a lower load manually for the affected set.",
+        "manual_start": "The plan context changed.",
+        "more_time": "Add up to five seconds within the planned range.",
+        "time_ceiling_manual": "Time limit reached. Choose a new range or load.",
+        "confirm_upper_range": "Repeat the upper rep limit at the planned RIR.",
+        "rir_below_target": "Repeat the result; prioritize the planned RIR.",
+        "below_range": "Keep the load and work toward the planned range.",
+        "mixed_loads": "Keep per-set loads; increases require equal working loads.",
+        "mixed_range": "Keep the load until every set reaches the upper limit.",
+        "timed_exercise": "Keep the recorded load and planned time range.",
+        "bodyweight_load_manual": "Choose added weight or assistance; keep the displayed rep target.",
+        "unknown_load": "Complete body mass or assistance in History.",
+        "mixed_load_convention": "Load conventions differ. Choose the next load manually.",
+        "zero_load": "Keep this target; choose any added load manually.",
+        "weight_step_not_supported": "The weight step is too large. Choose the load manually.",
+        "scheduled_deload": "Keep repetitions; use lighter loads and RIR 3–4.",
+        "resume_after_deload": "Repeat your last regular loads and reps.",
+        "no_history": "No usable history for this prescription.",
+        "no_normal_baseline": "No comparable ordinary baseline in this block.",
+        "reuse_exercise_baseline": "Repeat recorded results at the planned RIR.",
+        "changed_set_count": "Keep recorded sets; establish targets for new sets.",
+        "prescription_changed": "Keep compatible results at the current plan targets.",
+        "incomplete_sets": "Keep known results; complete missing sets in History.",
+        "light_sets": "Log regular working sets before increasing the load.",
+        "low_effort_sets": "Sets above RIR 5 cannot confirm progression.",
+        "missing_rir": "Repeat known results; complete RIR before increasing.",
+        "missing_target_rir": "Set target RIR in Plan → Progression & RIR.",
+        "history_gap": "Older result: verify it before increasing.",
+        "invalid_values": "Correct the recorded load or RIR in History.",
+        "deload_load_not_supported": "Choose a lighter deload load manually.",
+        "deload_timed_not_supported": "Choose a lighter timed deload target manually.",
+        "already_recorded": "Already linked. Select another workout.",
+    }
+    if item.reason_code in ("missing_weight_step", "invalid_weight_step"):
+        if item.actual_exercise_id != item.planned_exercise_id:
+            return "Set a positive weight step for this alternative."
+        return "Set the available weight step in Plan → Progression & RIR."
+    return notes.get(item.reason_code, item.reason)

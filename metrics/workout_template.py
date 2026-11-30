@@ -1,6 +1,6 @@
 """Editable phone notes: proposed targets are separate from performed results."""
 
-from metrics.utils.recommendation_text import goal_summary
+from metrics.utils.recommendation_text import empty_target_text, goal_summary, plan_reference
 
 
 def workout_template(upcoming, recommendation, exercise_names):
@@ -23,12 +23,10 @@ def workout_template(upcoming, recommendation, exercise_names):
             prefix = "Starting loads; " if item.reason_code == "reuse_exercise_baseline" else ""
             lines.append("Target: " + prefix + goal_summary(item))
         else:
-            unit = "s" if planned.target_unit == "seconds" else "reps"
-            reserve = str(item.target_rir) if item.target_rir is not None else "unknown"
-            lines.append(
-                f"Target: {planned.set_count} sets, {planned.target_min}–{planned.target_max} {unit}; "
-                f"RIR: {reserve}; load to be selected"
-            )
+            if recommendation.block.phase in ("normal", "unconfigured"):
+                lines.append("Plan: " + plan_reference(planned))
+            label, guidance = empty_target_text(item, recommendation.block)
+            lines.append(f"Target: {label}. {guidance}".rstrip())
         if any(
             goal.load_type in ("bodyweight", "assisted_bodyweight", "manual_bodyweight")
             for goal in item.goals

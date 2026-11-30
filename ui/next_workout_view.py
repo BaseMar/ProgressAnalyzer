@@ -8,71 +8,19 @@ import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 
 from metrics.recommendation_history import approved_alternatives
-from metrics.utils.recommendation_text import goal_summary
+from metrics.utils.recommendation_text import (
+    empty_target_text,
+    needs_starting_loads,
+    recommendation_note,
+)
 from metrics.workout_template import workout_template
 from models.training_insights import WorkoutPreview
-from ui.manual_start import (
-    MANUAL_START_REASONS,
-    choose_starting_loads,
-    prescription_summary,
-)
+from ui.manual_start import choose_starting_loads, prescription_summary
 from ui.utils.copy_workout import copy_workout
 from ui.utils.recommendation_sets import recommendation_sets_html
 from ui.utils.ui_helpers import section_header
 
 logger = logging.getLogger(__name__)
-
-
-def recommendation_note(item):
-    if item.reason_code == "manual_start_selected":
-        return (
-            "Saved starting loads. Log and link the workout."
-            if item.reason.startswith("Saved starting loads.")
-            else "Starting loads for this preview. Log and link the workout."
-        )
-    notes = {
-        "one_more_rep": "Add one rep; keep each set's load and RIR.",
-        "upper_range_confirmed": "Every set reached the upper rep limit.",
-        "equalize_loads": "Bring lighter sets toward the first working load.",
-        "minimum_not_met": "Below the minimum: reduce the affected set by one step.",
-        "reduction_step_not_supported": "Choose a lower load manually for the affected set.",
-        "manual_start": "Plan context changed. Choose starting loads.",
-        "more_time": "Add up to five seconds within the planned range.",
-        "time_ceiling_manual": "Time limit reached. Choose a new range or load.",
-        "confirm_upper_range": "Repeat the upper rep limit at the planned RIR.",
-        "rir_below_target": "Repeat the result; prioritize the planned RIR.",
-        "below_range": "Keep the load and work toward the planned range.",
-        "mixed_loads": "Keep per-set loads; increases require equal working loads.",
-        "mixed_range": "Keep the load until every set reaches the upper limit.",
-        "timed_exercise": "Keep the recorded load and planned time range.",
-        "bodyweight_load_manual": "Choose added weight or assistance; keep the displayed rep target.",
-        "unknown_load": "Complete body mass or assistance in History.",
-        "mixed_load_convention": "Load conventions differ. Choose the next load manually.",
-        "zero_load": "Keep this target; choose any added load manually.",
-        "weight_step_not_supported": "The weight step is too large. Choose the load manually.",
-        "scheduled_deload": "Keep repetitions; use lighter loads and RIR 3–4.",
-        "resume_after_deload": "Repeat your last regular loads and reps.",
-        "no_history": "No usable history. Choose starting loads.",
-        "no_normal_baseline": "No regular baseline in this block. Choose starting loads.",
-        "reuse_exercise_baseline": "Repeat recorded results at the planned RIR.",
-        "changed_set_count": "Keep recorded sets; establish targets for new sets.",
-        "prescription_changed": "Keep compatible results at the current plan targets.",
-        "incomplete_sets": "Keep known results; complete missing sets in History.",
-        "light_sets": "Log regular working sets before increasing the load.",
-        "low_effort_sets": "Sets above RIR 5 cannot confirm progression.",
-        "missing_rir": "Repeat known results; complete RIR before increasing.",
-        "missing_target_rir": "Set target RIR in Plan → Progression & RIR.",
-        "history_gap": "Older result: verify it before increasing.",
-        "invalid_values": "Correct the recorded load or RIR in History.",
-        "deload_load_not_supported": "Choose a lighter deload load manually.",
-        "deload_timed_not_supported": "Choose a lighter timed deload target manually.",
-        "already_recorded": "Already linked. Select another workout.",
-    }
-    if item.reason_code in ("missing_weight_step", "invalid_weight_step"):
-        if item.actual_exercise_id != item.planned_exercise_id:
-            return "Set a positive weight step for this alternative."
-        return "Set the available weight step in Plan → Progression & RIR."
-    return notes.get(item.reason_code, item.reason)
 
 
 def recommendation_notices(item):
@@ -190,7 +138,7 @@ class NextWorkoutView:
                 {
                     item.actual_exercise_id
                     for item in result.exercises
-                    if item.reason_code in MANUAL_START_REASONS and not item.goals
+                    if needs_starting_loads(item, result.block)
                 },
                 as_of=as_of,
             )
@@ -202,6 +150,7 @@ class NextWorkoutView:
             def exercise_card(item):
                 return self._exercise(
                     item,
+                    result.block,
                     prescriptions[item.plan_exercise_id],
                 )
 
@@ -282,7 +231,7 @@ class NextWorkoutView:
                     steps[actual] = value
         return substitutions, steps
 
-    def _exercise(self, item, planned=None):
+    def _exercise(self, item, block, planned):
         label = {
             "increase_reps": "Add a rep",
             "increase_time": "Add time",
@@ -301,10 +250,10 @@ class NextWorkoutView:
             g.minimum != g.maximum or g.weight is None for g in item.goals
         ):
             label = "Set target"
-        if item.reason_code in MANUAL_START_REASONS and not item.goals:
-            label = "Choose starting load"
         if item.reason_code == "manual_start_selected":
             label = "Starting loads selected"
+        if item.reason_code == "time_below_range":
+            label = "Plan minimum"
         if item.reason_code in (
             "deload_load_not_supported",
             "deload_timed_not_supported",
@@ -320,17 +269,15 @@ class NextWorkoutView:
         notice_text = " ".join(recommendation_notices(item))
         notices = f"<p>{escape(notice_text)}</p>" if notice_text else ""
         goals = recommendation_sets_html(item)
-        if not item.goals:
-            fallback = (
-                prescription_summary(planned) + " · choose working loads"
-                if planned is not None and item.reason_code in MANUAL_START_REASONS
-                else goal_summary(item)
-            )
-            goals = f'<div class="recommendation-goal">{escape(fallback)}</div>'
+        if item.goals:
+            note = recommendation_note(item)
+        else:
+            label, note = empty_target_text(item, block)
+            if needs_starting_loads(item, block):
+                goals = f'<div class="recommendation-goal">Plan: {escape(prescription_summary(planned))}</div>'
         return (
             '<div class="recommendation-exercise"><div class="recommendation-exercise-top">'
             f"<div><strong>{escape(self._name(item.actual_exercise_id))}</strong>{original}</div>"
             f'<span class="recommendation-action recommendation-action--{item.action}">{label}</span></div>'
-            f"{goals}"
-            f"<p>{escape(recommendation_note(item))}</p>{notices}</div>"
+            f"{goals}<p>{escape(note)}</p>{notices}</div>"
         )

@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 from metrics.progression import recommend_workout
 from metrics.training_insights import compute_training_insights
 from models.plan_adherence import PlannedTarget, PlannedWorkout
+from models.progression import SetGoal
 from models.scheduled_workout import ScheduledWorkout
 from models.training_insights import InsightPolicy, WorkoutPreview
 from models.training_plan import PlannedExercise, ProgressionSettings
@@ -249,6 +250,31 @@ def test_numeric_action_reuses_real_progression_target_and_preserves_audit():
     assert "62.5 kg · 3 × 6 reps · RIR ≥ 2" in insight.action
     assert insight.recommendation == preview.recommendation.exercises[0]
     assert insight.recommendation.reason_code == "upper_range_confirmed"
+
+
+def test_analytical_summary_keeps_assistance_for_partial_preview_targets():
+    history = data(
+        execution(1, FIRST, (10, 10, 10), planned=PLAN),
+        execution(2, SECOND, (10, 10, 10), planned=PLAN),
+    )
+    preview = preview_for(history)
+    goals = (
+        SetGoal(0, 9, 9, "reps", load_type="assisted_bodyweight", assistance_kg=20),
+        SetGoal(None, 6, 10, "reps"),
+        SetGoal(None, 6, 10, "reps"),
+    )
+    item = replace(
+        preview.recommendation.exercises[0],
+        action="maintain",
+        reason_code="incomplete_sets",
+        goals=goals,
+    )
+    preview = replace(preview, recommendation=replace(preview.recommendation, exercises=(item,)))
+    insight = compute_training_insights(
+        history, as_of=AS_OF, settings_by_version={1: SETTINGS}, preview=preview
+    ).annotations[0]
+    assert "S1: bodyweight + 0 kg · assistance 20 kg × 9 reps" in insight.action
+    assert "S2: choose load × 6–10 reps" in insight.action
 
 
 def test_current_numeric_targets_are_not_attached_to_historical_window_or_wrong_exercise():

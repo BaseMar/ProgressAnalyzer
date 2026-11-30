@@ -59,7 +59,7 @@ def test_ambiguous_unlinked_entries_require_a_choice_without_changing_history(sc
     html = exercise_html(app)
     assert "90 kg" not in html
     assert "Based on:" not in html and "27 Apr 2026" not in html
-    assert "Choose starting load" in html
+    assert "Starting loads needed" in html
     assert "RIR ≥ 2" in html
     assert "Target not available yet" not in html
     assert len([n for n in app.number_input if n.key.startswith("manual_start_")]) == 3
@@ -90,6 +90,9 @@ def test_manual_fallback_without_history_saves_across_dates_and_browser_sessions
     revised = seed_without_records(engine, source)
     before = snapshot(engine)
     app = start_app(engine, revised)
+    assert "Starting loads needed" in exercise_html(app)
+    assert "Plan: 3 sets, 6–10 reps; RIR: 2" in app.code[0].value
+    assert "Target: Starting loads needed." in app.code[0].value
     inputs = [n for n in app.number_input if n.key.startswith("manual_start_")]
     assert len(inputs) == 3 and all(n.value is None for n in inputs)
     for field in inputs:
@@ -101,6 +104,7 @@ def test_manual_fallback_without_history_saves_across_dates_and_browser_sessions
     assert "RIR ≥ 2" in exercise_html(app)
     template = app.code[0].value
     assert "Target: 55 kg · 3 × 6–10 reps · RIR ≥ 2" in template
+    assert "Plan:" not in template
     assert "Result:\nRIR:" in template
     assert "__" not in template
     assert "Choose starting loads" not in [expander.label for expander in app.expander]

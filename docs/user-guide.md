@@ -200,8 +200,11 @@ is shown once below the sets. Recorded source sessions are available in History.
 Overview's numeric next action comes from that same preview.
 
 **Copy preview** uses a short note with empty **Time:**, **Result:** and **RIR:**
-lines. Append your actual values after training; no placeholders need to be removed.
-Targets remain separate suggestions and are ignored during import.
+lines. Fill in actual values after training, including **Assistance (kg):** when
+present. **Target:** shows the calculated recommendation or explains why it is
+unavailable. When an ordinary workout needs starting loads or lacks a target,
+**Plan:** shows the saved prescription separately. TXT import treats **Plan:**
+and **Target:** as reference text.
 
 Recommendations use the latest exact-exercise history, including older plans
 and unlinked sessions. Changing the workout name or order preserves progression.
@@ -211,10 +214,16 @@ After deload, repeat the last ordinary loads and repetitions before increasing.
 Missing RIR or equipment increments retain known targets and block unsupported
 increases. Changed prescriptions preserve compatible results; new sets or
 incompatible repetition targets use the current range.
-An exercise without usable history keeps **Choose starting loads**,
-where detailed recorded references remain available;
-complete manual choices are saved, the form disappears, and **Edit starting loads**
-reopens them. Actual history takes priority over saved manual defaults.
+Starting-load selection is available for eligible exercises in ordinary training,
+including plans without a configured block. Detailed recorded references remain
+available in **Choose starting loads**. Complete manual choices are saved, and
+**Edit starting loads** reopens the form. Actual history takes priority over
+saved manual defaults. Deload has no starting-load editor. Without a comparable
+ordinary execution, its target is unavailable.
+
+For a timed hold recorded below range, the target still uses the plan minimum.
+Keep the recorded load and choose a manageable duration based on your recorded
+performance. The plan minimum alone cannot establish readiness for a longer hold.
 
 Selecting **Use a confirmed alternative** previews that exercise's own history.
 The selection does not edit the plan or confirm a future exercise replacement.

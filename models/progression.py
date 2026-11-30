@@ -6,6 +6,9 @@ from math import isfinite
 from typing import Literal
 
 RULES_VERSION = "double-progression-2026-11-v3"
+MANUAL_START_REASONS = frozenset(
+    {"no_history", "no_normal_baseline", "manual_start", "changed_set_count", "history_gap"}
+)
 
 RecommendationAction = Literal[
     "increase_reps",

@@ -100,7 +100,8 @@ def session_decision(planned, sets, step, policy, *, manual_load=False):
             return result(
                 "maintain",
                 "time_below_range",
-                "Keep the time range and choose a manageable duration; do not add time below the minimum.",
+                "The displayed floor is the plan minimum. Keep the recorded load and choose a "
+                "manageable duration based on your recorded performance.",
             )
         index = next((i for i, value in enumerate(quantities) if value < planned.target_max), None)
         if index is None:
