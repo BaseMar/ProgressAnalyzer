@@ -22,6 +22,14 @@ owner; summaries link to it instead of copying detailed rules or commands.
 | Run tests, lint/format checks or update dependencies | [Development tools](development-tools.md) |
 | Write consistent English copy, comments and terminology | [Language guide](language-style-guide.md) |
 
+## Approved future recommendation engine
+
+The [vNext policy specification](progression-policy-vnext.md) incorporates
+the owner's approved clarifications. The [Phase 4.1 implementation audit](recommendation-engine-implementation-audit.md)
+records the resolutions, current-code gaps, expected semantic changes and
+future implementation gates. The [deployed recommendation rules](progression-rules.md)
+remain the current behavior reference.
+
 ## Evidence and historical context
 
 The [v1.0.0 release notes](releases/v1.0.0.md) describe the first stable release.
