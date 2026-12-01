@@ -270,6 +270,33 @@ persisted configuration formats, authentication and backup operations
 unchanged and requires no new infrastructure, ML or LLM-based decisions.
 Use manual outcomes for unsupported equipment or ambiguous evidence.
 
+### Phase 4.2 model foundation
+
+The internal [`models/progression_vnext/`](../models/progression_vnext/) package
+implements immutable contracts. The deployed service and its rules version
+continue to use the existing models. Coverage below describes values and
+validation at construction. Selection, assessment, recommendation rules,
+priority resolution, explanation generation and integration remain future work.
+
+| Approved policy | Contract and boundary |
+| --- | --- |
+| 3.1–3.10 approved parameters | [Policy groups](../models/progression_vnext/policy.py) hold the approved numeric defaults and fixed invariants. The aggregate checks count and span feasibility across groups. Alternate in-memory inputs can exercise validation. There are no user settings or persisted policy values. |
+| C01–C05, C14 and C25 source identity | [Context](../models/progression_vnext/context.py) separates the original and upcoming prescription, historical and scheduled phase, lineage/position and date anchors. An unknown source prescription or exercise order remains absent. [Evidence](../models/progression_vnext/evidence.py) carries recorded IDs and ordinals separately from attributed working slots and distinguishes observations from omissions. |
+| C04, C06 and C25 per-set evidence | Raw sets can retain missing, zero and invalid scalars. A valid snapshot can reuse `SetLoad`. A classified set keeps the observation and its existing `SetInterpretation`; attribution and evidence class are supplied by later components. Missing slots are separate from performed sets. |
+| C15–C19 load capability | `EquipmentCapabilities` accepts separate optional weight and assistance increments, verified settings and explicit intent. Unknown and a verified empty availability set are distinct; a known zero is a valid setting. No settings are inferred or selected here. |
+| C08–C13 and C22 independent observations | [Assessment](../models/progression_vnext/assessment.py) carries baseline and window evidence, metrics, trend, regression, plateau, ceiling, minimum failure and eligible paths. Restrictions retain set or exercise scope and their own evidence. The models do not infer those states. |
+| C22–C24 decisions and confidence | [Results](../models/progression_vnext/recommendation.py) carry the primary decision, ordered required-slot entries, per-set actions, RIR bands, restrictions and secondary notices. The policy value travels with the result. Unavailable slots are Manual / Low. Overall target confidence is the weakest required-set confidence; decision confidence is independent. |
+
+`SetLoad`, `SetInterpretation` and `SetGoal` are reused for compatible data.
+The new prescription type separates plan fields from equipment and lineage.
+The new raw load type preserves historical values that cannot be represented
+as a validated `SetLoad`. Neither type changes the deployed constructors or
+snapshot formats. History adapters will establish phase, provenance and
+attribution in Phase 4.3; passing a known phase to a model does not reconstruct
+that phase from a schedule.
+
+### Implementation gates
+
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
 | --- | --- | --- | --- |
 | 4.2 · Policy and domain models | Approved Phase 4.1 specification, including C23 confidence mapping and C17 in-memory capability boundaries. | `models/progression.py` or adjacent internal types. Validated versioned policy, immutable observations, prescriptions, capability inputs, source references, individual decisions and target status. Scope is types and validation. | Validate default and boundary settings, freeze object semantics, exercise positional/public compatibility. Exit when later pure rules share one contract and the deployed engine remains the default. |
