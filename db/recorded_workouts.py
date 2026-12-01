@@ -43,12 +43,28 @@ def load_recorded_exercises(connection, session_ids, *, exercise_ids=None):
     """
     if not session_ids:
         return ()
-    exercise_filter = [actual_exercises.c.session_id.in_(session_ids)]
-    if exercise_ids is not None:
-        exercise_filter.append(actual_exercises.c.exercise_id.in_(exercise_ids))
+    exercise_filter = _exercise_filter(session_ids, exercise_ids)
     exercises = (
         connection.execute(select(actual_exercises).where(*exercise_filter)).mappings().all()
     )
+    return map_recorded_exercises(exercises, _set_rows(connection, exercise_filter))
+
+
+def _exercise_filter(session_ids, exercise_ids):
+    filters = [actual_exercises.c.session_id.in_(session_ids)]
+    if exercise_ids is not None:
+        filters.append(actual_exercises.c.exercise_id.in_(exercise_ids))
+    return filters
+
+
+def load_recorded_set_rows(connection, session_ids, *, exercise_ids=None):
+    """Read the recorded IDs and values before the deployed model mapping."""
+    if not session_ids:
+        return ()
+    return _set_rows(connection, _exercise_filter(session_ids, exercise_ids))
+
+
+def _set_rows(connection, exercise_filter):
     load_fields = ("load_type", "body_mass_kg", "assistance_kg")
     load_storage = has_table(connection, loads.name)
     columns = [loads.c[name] if load_storage else literal(None).label(name) for name in load_fields]
@@ -65,9 +81,8 @@ def load_recorded_exercises(connection, session_ids, *, exercise_ids=None):
     )
     if load_storage:
         query = query.outerjoin(loads, loads.c.set_id == actual_sets.c.set_id)
-    rows = (
+    return (
         connection.execute(query.where(*exercise_filter).order_by(actual_sets.c.set_number))
         .mappings()
         .all()
     )
-    return map_recorded_exercises(exercises, rows)

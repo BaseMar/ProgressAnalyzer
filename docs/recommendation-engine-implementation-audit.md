@@ -275,8 +275,9 @@ Use manual outcomes for unsupported equipment or ambiguous evidence.
 The internal [`models/progression_vnext/`](../models/progression_vnext/) package
 implements immutable contracts. The deployed service and its rules version
 continue to use the existing models. Coverage below describes values and
-validation at construction. Selection, assessment, recommendation rules,
-priority resolution, explanation generation and integration remain future work.
+validation at construction. The next section describes the separate history
+component. Performance assessment, recommendation rules, priority resolution,
+explanation generation and integration remain future work.
 
 | Approved policy | Contract and boundary |
 | --- | --- |
@@ -291,16 +292,71 @@ priority resolution, explanation generation and integration remain future work.
 The new prescription type separates plan fields from equipment and lineage.
 The new raw load type preserves historical values that cannot be represented
 as a validated `SetLoad`. Neither type changes the deployed constructors or
-snapshot formats. History adapters will establish phase, provenance and
-attribution in Phase 4.3; passing a known phase to a model does not reconstruct
-that phase from a schedule.
+snapshot formats. Passing a known phase to a model does not reconstruct that
+phase from a schedule.
+
+### Phase 4.3 history selection
+
+The internal history path is callable independently of the deployed engine.
+It has no UI, public recommendation service, or database write dependency.
+
+| Component | Responsibility and evidence boundary |
+| --- | --- |
+| [Read adapter](../db/vnext_history.py) | `load_history_candidates` reads recorded exact-ID occurrences, including confirmed substitutes under their actual IDs, and discovers potential omissions from live assignments and retained Session Provenance within the analytical age cutoff. The [shared raw query](../db/recorded_workouts.py) exposes stored set IDs and ordinals before the deployed mapper runs. Existing readers and cache invalidation remain in place. |
+| [Pure selector](../metrics/vnext_history.py) and [history contracts](../models/progression_vnext/history.py) | `select_history` returns the ordered evidence envelope, ordinary context window, separately accessible deload evidence, structural confirmation dates, continuity reasons and scheduled continuation gap. Reference-only and excluded records remain visible in their original date groups. |
+| [Structural set coverage](../metrics/vnext_history_sets.py) | Reuses the existing set-purpose interpreter where its inputs are safe. Keeps raw measurements and source identities intact. An optional `RecordedSet.slot_hint` carries independently established attribution. The database supplies no persistent working-slot hints. A conflicting retained assignment can produce an ambiguous coverage event without performed sets or a claim of confirmed omission. |
+
+- **C01–C02, chronology and bounds.** The 56-day age check uses `as_of`, the
+  21-day continuation check uses the scheduled workout date, and adjacent relevant
+  date groups have a separate inclusive 21-day gap. Future events are omitted.
+  Genuine same-day executions are retained. The candidate dates count once
+  each and require established chronology within a multi-session day. All
+  same-day evidence is available to later analyzers, which must consider each
+  relevant observation before confirming a date. A day group that would cross
+  the five-execution window is left out in full. Source identity drives
+  deduplication and conflicting snapshots remain explicitly excluded.
+- **C03, C05 and C14, provenance and interruption.** A verified lineage
+  relationship or the same saved position within the same plan generation can
+  establish a relevant omission. Exact exercise ID alone can establish which
+  actual work to read, but cannot establish an omission. Original plan
+  generation, version, prescription and planned order remain separate from
+  upcoming context. A verified original version without block settings can
+  establish ordinary unconfigured training. Detached snapshots without that
+  proof retain unknown phase. Incompatible contexts, ambiguous coverage,
+  relevant omissions and known deloads remain visible and interrupt ordinary
+  continuity. Administrative changes alone do not change comparability.
+- **C04, C15–C16 and C25, incomplete or incompatible sets.** The selector only
+  marks coverage complete when every required working slot is established and
+  structurally supported. Unresolved extras prevent complete confirmation.
+  Missing slots stay separate from performed sets. Trusted partial slots can
+  survive independently. The ordinary context window can contain different
+  settings as context, while marked load breaks interrupt structural
+  confirmation dates. Bodyweight comparison remains pending and retains the
+  original per-set mass, added load and assistance.
+
+This addresses the Phase 4.2 review findings at the selection boundary.
+Unknown original prescriptions remain reference-only, incomplete slots do
+not become complete executions, and raw values such as NaN are retained
+without using numeric equality to deduplicate observations.
+
+Phase 4.4 still owns performance reliability, per-set comparison, body-mass
+tolerance, reserve/capacity or duration assessment and provisional sourcing.
+The history dates are structural candidates and establish no progression.
+Missing historical order and unresolved attribution stay unresolved when the
+original data cannot establish them.
+
+Phase 4.3 validation ran on Python 3.12.2 in a clean committed-code export
+with the scoped source and tests overlaid. The SQLite-only full suite passed
+993 tests and skipped 56 PostgreSQL cases. The full suite with isolated
+PostgreSQL 17.12 passed all 1,049 tests with zero skips, including all 47 new
+history cases. The 10 frozen semantic baseline tests passed unchanged.
 
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
 | --- | --- | --- | --- |
 | 4.2 · Policy and domain models | Approved Phase 4.1 specification, including C23 confidence mapping and C17 in-memory capability boundaries. | `models/progression.py` or adjacent internal types. Validated versioned policy, immutable observations, prescriptions, capability inputs, source references, individual decisions and target status. Scope is types and validation. | Validate default and boundary settings, freeze object semantics, exercise positional/public compatibility. Exit when later pure rules share one contract and the deployed engine remains the default. |
-| 4.3 · History selection engine | 4.2 contracts; approved C01–C05, C14 and C25 evidence rules. | Exact-ID adapters in `db/exercise_starting_history.py` and `metrics/recommendation_history.py`. Typed chronological events, source context, completeness and per-session identity. Reuse provenance and schedule infrastructure. | 5/56/21 boundaries, order across SQLite/PostgreSQL, duplicate/tied/missing times, alternate/retained matches, gaps, future data, relevant vs unrelated omissions. Exit when auditable windows retain relevant barriers and never invent phase, matching or observations. |
+| 4.3 · History selection engine | 4.2 contracts; approved C01–C05, C14–C16 and C25 evidence rules. | Implemented internally in `db/vnext_history.py`, `metrics/vnext_history.py` and `metrics/vnext_history_sets.py`. Uses the existing Session Provenance and read-cache infrastructure. | 5/56/21 boundaries, order across SQLite/PostgreSQL, duplicate/tied/missing times, alternate/retained matches, gaps, future data, relevant vs unrelated omissions. Phase 4.4 can consume the immutable results without changing public routing. |
 | 4.4 · Set-level performance analyzer | 4.2–4.3; approved C04, C06, C16 and C25 set rules. | Recommendation-specific analysis next to `metrics/set_interpretation.py`, `metrics/plan_performance.py` and load helpers. Attribution, reliability, per-set reserve/capacity or duration, provisional missing-slot sources. Keep classification and recorded analytics stable. | Explicit vs inferred purpose, missing versus zero, RIR boundaries, invalid measurements, warm-up ordering, mixed units, stable and ambiguous slots, no synthetic completion. Exit with traceable individual comparable sets and explicit blockers. |
 | 4.5 · Regression and plateau analyzer | 4.4; approved C08–C13, C19 and C21 regression, plateau and timed evidence rules. | Pure historical comparison modules. Baseline and evidence IDs, qualified temporary/persistent/severe or unknown regression, possible/persistent plateau and separate ceiling. No target changes or phase schedules. | Capacity 2/4/25%, timed 5 s/10% and 10 s/25%, frozen median, repeated start failure, median/span thresholds and independent-set flags. Exit when severity, trend restrictions and evidence are deterministic. |
 | 4.6 · Rep and external-load progression | 4.4–4.5; approved C07, C09, C14, C15 and C17 progression rules. | Pure proposals adjacent to `metrics/progression_rules.py`. Additional-reserve and exact-reserve pathways, controlled below-minimum path, complete load confirmations and one-setting equalization/reduction. No mixed-intent inference, e1RM setting or active routing. | One versus three and one versus two histories, reserve ranking/tie, failure interruption, 10% boundaries, affected-set reset and intentional/ascending patterns. Exit with one allowed change and evidenced reasons. |

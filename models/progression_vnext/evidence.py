@@ -103,6 +103,20 @@ class RecordedLoad:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkingSlot:
+    attribution: Attribution = Attribution.UNKNOWN
+    number: int | None = None
+
+    def __post_init__(self):
+        instance(self.attribution, Attribution, "slot attribution")
+        assigned = self.attribution in (Attribution.CONFIRMED, Attribution.UNAMBIGUOUS)
+        if assigned != (self.number is not None):
+            raise ValueError("Only an established working-slot attribution may have a slot number")
+        if self.number is not None:
+            integer(self.number, "working slot")
+
+
+@dataclass(frozen=True, slots=True)
 class RecordedSet:
     source: SetSource
     repetitions: RecordedValue = None
@@ -110,6 +124,8 @@ class RecordedSet:
     rir: RecordedValue = None
     is_warmup: bool | None = None
     load: SetLoad | RecordedLoad | None = None
+    # Optional independent position evidence. The raw database adapter has none.
+    slot_hint: WorkingSlot = WorkingSlot()
 
     def __post_init__(self):
         instance(self.source, SetSource, "recorded set source")
@@ -119,6 +135,7 @@ class RecordedSet:
             raise ValueError("The explicit warm-up flag must be a boolean or None")
         if self.load is not None:
             instance(self.load, (SetLoad, RecordedLoad), "recorded load")
+        instance(self.slot_hint, WorkingSlot, "recorded slot hint")
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,30 +158,18 @@ class RecordedExecution:
 
 @dataclass(frozen=True, slots=True)
 class ExerciseOmission:
-    """A relevant scheduled exercise with no performed occurrence for it."""
+    """A scheduled position with no attributable performed occurrence."""
 
     source: ExecutionSource
     context: HistoricalContext
+    attribution: Attribution = Attribution.UNAMBIGUOUS
 
     def __post_init__(self):
         instance(self.source, ExecutionSource, "omission source")
         instance(self.context, HistoricalContext, "omitted exercise context")
+        instance(self.attribution, Attribution, "omission attribution")
         if self.source.actual_exercise_id is not None or self.context.planned_exercise_id is None:
             raise ValueError("An omission has a planned exercise and no performed exercise")
-
-
-@dataclass(frozen=True, slots=True)
-class WorkingSlot:
-    attribution: Attribution = Attribution.UNKNOWN
-    number: int | None = None
-
-    def __post_init__(self):
-        instance(self.attribution, Attribution, "slot attribution")
-        assigned = self.attribution in (Attribution.CONFIRMED, Attribution.UNAMBIGUOUS)
-        if assigned != (self.number is not None):
-            raise ValueError("Only an established working-slot attribution may have a slot number")
-        if self.number is not None:
-            integer(self.number, "working slot")
 
 
 @dataclass(frozen=True, slots=True)
