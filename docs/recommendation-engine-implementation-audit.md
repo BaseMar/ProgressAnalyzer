@@ -339,11 +339,10 @@ Unknown original prescriptions remain reference-only, incomplete slots do
 not become complete executions, and raw values such as NaN are retained
 without using numeric equality to deduplicate observations.
 
-Phase 4.4 still owns performance reliability, per-set comparison, body-mass
-tolerance, reserve/capacity or duration assessment and provisional sourcing.
 The history dates are structural candidates and establish no progression.
 Missing historical order and unresolved attribution stay unresolved when the
-original data cannot establish them.
+original data cannot establish them. Phase 4.4 consumes this evidence as
+described below.
 
 Phase 4.3 validation ran on Python 3.12.2 in a clean committed-code export
 with the scoped source and tests overlaid. The SQLite-only full suite passed
@@ -351,13 +350,54 @@ with the scoped source and tests overlaid. The SQLite-only full suite passed
 PostgreSQL 17.12 passed all 1,049 tests with zero skips, including all 47 new
 history cases. The 10 frozen semantic baseline tests passed unchanged.
 
+### Phase 4.4 set-level performance analysis
+
+[`assess_history`](../metrics/vnext_performance.py) consumes the existing
+`HistorySelection` without fetching or writing data. It returns an immutable
+[`PerformanceAnalysis`](../models/progression_vnext/performance.py) with the
+input history, measured date groups, the latest relevant day and observation
+when chronology is known, and one assessment per required working slot.
+The component is separate from the deployed recommendation and analytics routes.
+
+| Approved rules | Internal behavior and limits |
+| --- | --- |
+| 3.2, 3.3, C06–C09 | [Set measurements](../metrics/vnext_set_measurement.py) distinguish valid, missing and invalid observations. For applicable working sets, the analyzer reports actual repetitions, range position, RIR delta and estimated capacity, with separate minimum failure and attainment. Below-minimum and above-ceiling results retain their recorded values. Local quantity paths expose their required history counts without awarding confirmations. An explicit set above the high-RIR threshold retains its restriction even when enough earlier dates with potentially corroborating evidence exist. |
+| 3.9 timed work | Duration is measured directly in seconds. Timed observations omit repetition-based reserve and capacity. The minimum-failure predicate uses valid duration and the saved source minimum. Measured values outside the planned range remain visible. |
+| C04 and C25 | The [vNext structural adapter](../metrics/vnext_history_sets.py) can use explicit purpose to establish a slot in a complete ordinal sequence even when a value fails validation. The affected value remains excluded. It also retains valid timed observations with unused repetition or RIR fields. Windows use only genuinely attributed observations. A local interruption stops the affected slot, while assignment, context, phase, omission and chronology barriers apply to the exercise. |
+| C15–C16 | Each direct comparison uses the same verified convention, added-load setting and assistance setting. Nominal load uses known recorded components. Bodyweight comparisons use the spread of all selected mass snapshots against the inclusive tolerance around that slot's latest recorded reference mass. Missing mass can prevent comparisons while leaving single-observation reserve available. Non-positive nominal load is a common-load prerequisite failure. |
+| 3.1 and 3.7 | A slot window is a contiguous suffix of the relevant dated observations. Age, date gaps, chronology and the five-execution bound apply before adopting a day. Distinct observations on one date stay in the same group. The upcoming continuation gap is a separate exercise restriction. A trustworthy older set for a proven missing slot is labeled provisional with its exact source, and contributes neither a new observation nor a local progression path. |
+
+Set restrictions describe local measurement or quantity limits. The separate
+common-load list reports failures in required-slot coverage, reserve and loading
+prerequisites. Exercise restrictions carry shared context or chronology limits.
+Deload observations retain their recorded values and phase without evaluation
+against the ordinary prescription's reserve or minimum.
+Structural completeness remains available on the original evidence. Analytical
+completeness describes usable required-slot measurements in the latest day.
+Neither establishes progression.
+
+Phase 4.5 can consume the grouped comparison windows and original references
+for direct, fixed-setting assessments. The measured date groups also expose
+minimum-failure and attainment signals on either side of a setting change for
+the separate baseline-establishment rule. The analyzer leaves trend, regression
+and plateau unassessed. Missing attribution remains unresolved, and
+proposal-specific high-RIR verification belongs to the later progression rule.
+
+Validation on Python 3.12.2 used a clean committed-code export with the five
+scoped source and test files overlaid. All 88 new cases passed. The focused
+history, model and recommendation regressions passed 383 tests with 22
+PostgreSQL-only skips. Load and plan-performance analytics passed 38 tests.
+The full SQLite-only suite passed 1,081 tests with 56 PostgreSQL-only skips.
+With isolated PostgreSQL 17.12 and psycopg2, the full suite passed 1,137 tests
+with zero skips. All 10 frozen semantic baseline tests passed unchanged.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
 | --- | --- | --- | --- |
 | 4.2 · Policy and domain models | Approved Phase 4.1 specification, including C23 confidence mapping and C17 in-memory capability boundaries. | `models/progression.py` or adjacent internal types. Validated versioned policy, immutable observations, prescriptions, capability inputs, source references, individual decisions and target status. Scope is types and validation. | Validate default and boundary settings, freeze object semantics, exercise positional/public compatibility. Exit when later pure rules share one contract and the deployed engine remains the default. |
 | 4.3 · History selection engine | 4.2 contracts; approved C01–C05, C14–C16 and C25 evidence rules. | Implemented internally in `db/vnext_history.py`, `metrics/vnext_history.py` and `metrics/vnext_history_sets.py`. Uses the existing Session Provenance and read-cache infrastructure. | 5/56/21 boundaries, order across SQLite/PostgreSQL, duplicate/tied/missing times, alternate/retained matches, gaps, future data, relevant vs unrelated omissions. Phase 4.4 can consume the immutable results without changing public routing. |
-| 4.4 · Set-level performance analyzer | 4.2–4.3; approved C04, C06, C16 and C25 set rules. | Recommendation-specific analysis next to `metrics/set_interpretation.py`, `metrics/plan_performance.py` and load helpers. Attribution, reliability, per-set reserve/capacity or duration, provisional missing-slot sources. Keep classification and recorded analytics stable. | Explicit vs inferred purpose, missing versus zero, RIR boundaries, invalid measurements, warm-up ordering, mixed units, stable and ambiguous slots, no synthetic completion. Exit with traceable individual comparable sets and explicit blockers. |
+| 4.4 · Set-level performance analyzer | 4.2–4.3; approved C04, C06–C09, C15–C16 and C25 set rules. | Implemented internally in `metrics/vnext_performance.py`, `metrics/vnext_set_measurement.py` and `models/progression_vnext/performance.py`. Shares existing purpose and load semantics and leaves deployed analytics untouched. | Validated measurement state, reserve and minimum boundaries, timed work, nominal-load components and mass spread, per-slot continuity and provisional identity. Phase 4.5 receives measured groups and independent comparison windows. |
 | 4.5 · Regression and plateau analyzer | 4.4; approved C08–C13, C19 and C21 regression, plateau and timed evidence rules. | Pure historical comparison modules. Baseline and evidence IDs, qualified temporary/persistent/severe or unknown regression, possible/persistent plateau and separate ceiling. No target changes or phase schedules. | Capacity 2/4/25%, timed 5 s/10% and 10 s/25%, frozen median, repeated start failure, median/span thresholds and independent-set flags. Exit when severity, trend restrictions and evidence are deterministic. |
 | 4.6 · Rep and external-load progression | 4.4–4.5; approved C07, C09, C14, C15 and C17 progression rules. | Pure proposals adjacent to `metrics/progression_rules.py`. Additional-reserve and exact-reserve pathways, controlled below-minimum path, complete load confirmations and one-setting equalization/reduction. No mixed-intent inference, e1RM setting or active routing. | One versus three and one versus two histories, reserve ranking/tie, failure interruption, 10% boundaries, affected-set reset and intentional/ascending patterns. Exit with one allowed change and evidenced reasons. |
 | 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Use `models/set_load.py` and recommendation-specific comparison and setting arithmetic. Scope to semantically valid settings and explicitly available added/assistance steps. | Full-window tolerance, matching actual settings, unknowns, nominal limit, both directions of assistance and reduction, zero/variant gate, no equalization. Exit with conditional outputs grounded in reference load. |

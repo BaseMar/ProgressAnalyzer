@@ -56,6 +56,15 @@ def _interpretation_inputs(records, unit):
             meanings[index] = SetInterpretation("warmup", "explicit", "explicit_warmup")
             continue
         timed = type(record.duration_seconds) is int and record.duration_seconds > 0
+        if (
+            unit is MeasurementUnit.SECONDS
+            and record.duration_seconds in (None, 0)
+            and not (type(record.repetitions) is int and record.repetitions > 0)
+        ):
+            if record.duration_seconds is None:
+                meanings[index] = SetInterpretation("unknown", "unknown", "missing_duration")
+                continue
+            timed = type(record.duration_seconds) is int
         invalid_load = weight is not None and not _weight(weight)
         if isinstance(load, RecordedLoad) and load.convention not in (None, "legacy"):
             # A snapshot that could not construct SetLoad must not become verified.
@@ -63,11 +72,13 @@ def _interpretation_inputs(records, unit):
         if (
             invalid_load
             or not _integer(record.duration_seconds)
-            or not _integer(record.repetitions)
+            or (not timed and not _integer(record.repetitions))
             or (not timed and not _integer(record.rir))
             or (unit is not None and timed != (unit is MeasurementUnit.SECONDS))
         ):
             meanings[index] = SetInterpretation("invalid", "validation", "invalid_history_set")
+        elif timed and record.duration_seconds == 0:
+            meanings[index] = SetInterpretation("timed", "duration", "duration_recorded")
         elif record.source.recorded_ordinal is None or weight is None:
             # A missing ordinal or load prevents sequence inference. An explicit
             # working label still establishes purpose when measurement is present.
@@ -126,7 +137,9 @@ def _slot_attribution(records, meanings, count):
         len(work) == count
         and ordinals == tuple(range(1, len(records) + 1))
         and all(
-            meanings[index].kind in _WORK
+            # An explicit working label can establish position even when a
+            # measurement fails validation. It cannot validate that value.
+            (meanings[index].kind in _WORK or records[index].is_warmup is False)
             and slots[index].attribution is not Attribution.AMBIGUOUS
             and slots[index].number in (None, number)
             for number, index in enumerate(work, 1)
@@ -155,9 +168,9 @@ def inspect_set_coverage(event, *, context_comparable):
             and record.source.recorded_ordinal is not None
         )
         viable = meaning.kind in _WORK and (
-            (type(record.duration_seconds) is int and record.duration_seconds > 0)
+            (type(record.duration_seconds) is int and record.duration_seconds >= 0)
             if meaning.kind == "timed"
-            else (type(record.repetitions) is int and record.repetitions > 0)
+            else (type(record.repetitions) is int and record.repetitions >= 0)
         )
         eligible = viable and traceable and slot.number is not None
         load = record.load
