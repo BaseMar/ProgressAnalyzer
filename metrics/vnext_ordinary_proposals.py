@@ -1,0 +1,198 @@
+"""Pure Phase 4.6 proposals for ordinary repetitions and external loads."""
+
+from metrics.vnext_external_load import (
+    external_increase,
+    external_reduction,
+    external_setting_available,
+)
+from metrics.vnext_performance import measured_set_refs
+from metrics.vnext_proposal_evidence import required_measurements
+from metrics.vnext_repetition import repetition_candidate
+from models.progression_vnext.context import MeasurementUnit, ScheduledPhase
+from models.progression_vnext.evidence import EvidenceClass, EvidenceRefs
+from models.progression_vnext.history import HistoryReason
+from models.progression_vnext.history_assessment import HistoryAnalysis
+from models.progression_vnext.performance import MeasurementState
+from models.progression_vnext.proposal import (
+    OrdinaryProposals,
+    ProposalLimit,
+    ProposalScope,
+    ProposedSet,
+    SlotProposal,
+)
+from models.progression_vnext.recommendation import Action, TargetStatus
+
+_INCREASE_ONLY = frozenset(("confirmed_regression_no_increase", "persistent_exercise_plateau"))
+_ADAPTATION = frozenset(
+    (HistoryReason.ORDER_CHANGED, HistoryReason.PRESCRIPTION_CHANGED, HistoryReason.UNIT_CHANGED)
+)
+_SEVERE = frozenset(("unresolved_severe_regression", "severe_history_needs_baseline_review"))
+_LOCAL_INCREASE = frozenset(("manual_baseline_review", "persistent_set_plateau"))
+
+
+def _return_requires_baseline(performance):
+    history = performance.history
+    boundary = max(
+        (item.evidence.event.source.performed_on for item in history.deload_observations),
+        default=None,
+    )
+    if boundary is None:
+        return False
+    for day in reversed(performance.measured_days):
+        if day.history.performed_on <= boundary:
+            break
+        if day.barriers:
+            continue
+        executions = tuple(
+            required_measurements(item, history.context.prescription.set_count)
+            for item in day.executions
+        )
+        if all(
+            required and all(item.minimum_attained is True for item in required)
+            for required in executions
+        ):
+            return False
+    return True
+
+
+def _scope(analysis):
+    performance = analysis.performance
+    context = performance.history.context
+    if context.phase is ScheduledPhase.DELOAD:
+        return ProposalScope.DELOAD_DEFERRED
+    if context.phase is ScheduledPhase.NOT_STARTED:
+        return ProposalScope.PHASE_DEFERRED
+    if context.prescription.unit is MeasurementUnit.SECONDS:
+        return ProposalScope.TIMED_DEFERRED
+    if _return_requires_baseline(performance):
+        return ProposalScope.RETURN_DEFERRED
+    restrictions = {item.code for item in analysis.restrictions}
+    if restrictions & _SEVERE:
+        return ProposalScope.BASELINE_REVIEW
+    if restrictions & _ADAPTATION:
+        return ProposalScope.ADAPTATION_DEFERRED
+    if restrictions - _INCREASE_ONLY:
+        return ProposalScope.BASELINE_REVIEW
+    return ProposalScope.ORDINARY
+
+
+def _slot_baseline(slot, measured, context):
+    item = measured.latest if measured.latest is not None else measured.provisional_source
+    if any(entry.code == "manual_baseline_review" for entry in slot.restrictions):
+        return None, None
+    if item is None:
+        stop = measured.comparison_stop
+        return None, ProposalLimit(
+            Action.MAINTAIN,
+            "required_slot_unresolved",
+            stop.evidence if stop is not None else EvidenceRefs(),
+            slot.working_slot,
+        )
+    refs = measured_set_refs((item,))
+    if (
+        item.assessment.evidence.classification is not EvidenceClass.COMPARABLE
+        or item.quantity_state is not MeasurementState.VALID
+        or item.setting is None
+    ):
+        return None, ProposalLimit(
+            Action.MAINTAIN, "recorded_target_unsupported", refs, slot.working_slot
+        )
+    if item.loading.load_type == "external" and not external_setting_available(
+        item.loading.external_weight_kg, context.equipment
+    ):
+        return None, ProposalLimit(
+            Action.MAINTAIN, "current_external_weight_unavailable", refs, slot.working_slot
+        )
+    prescription = context.prescription
+    status = TargetStatus.PROVISIONAL
+    if measured.latest is None:
+        reason = "prior_compatible_missing_slot_source"
+    elif item.quantity < prescription.target_min:
+        reason = "recorded_below_minimum"
+    elif item.assessment.rir_delta is None:
+        reason = "recorded_target_reserve_unresolved"
+    else:
+        status = TargetStatus.ESTABLISHED
+        reason = (
+            "recorded_quantity_capped_at_ceiling"
+            if item.quantity > prescription.target_max
+            else "supported_recorded_maintenance"
+        )
+    return ProposedSet(
+        slot.working_slot,
+        min(item.quantity, prescription.target_max),
+        item.loading,
+        prescription.target_rir,
+        status,
+        reason,
+        refs,
+    ), None
+
+
+def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals:
+    """Offer one mutually exclusive ordinary change and independently supported baselines."""
+    performance = analysis.performance
+    context = performance.history.context
+    scope = _scope(analysis)
+    limits = [
+        ProposalLimit(None, entry.code, entry.evidence, entry.working_slot)
+        for entry in analysis.restrictions
+    ]
+    slots = []
+    sources = tuple(zip(analysis.slots, performance.slots, strict=True))
+    for slot, measured in sources:
+        limits.extend(
+            ProposalLimit(
+                Action.INCREASE_REPS if entry.code == "persistent_set_plateau" else None,
+                entry.code,
+                entry.evidence,
+                slot.working_slot,
+            )
+            for entry in slot.restrictions
+            if entry.code in _LOCAL_INCREASE
+        )
+        baseline = None
+        if scope is ProposalScope.ORDINARY:
+            baseline, limitation = _slot_baseline(slot, measured, context)
+            if limitation is not None:
+                limits.append(limitation)
+        slots.append(SlotProposal(slot.working_slot, measured.latest, baseline))
+    slots = tuple(slots)
+    if scope is not ProposalScope.ORDINARY:
+        return OrdinaryProposals(
+            analysis, scope, slots, None, limits=(*limits, ProposalLimit(None, scope.value))
+        )
+
+    change, reduction_limits = external_reduction(analysis)
+    limits.extend(reduction_limits)
+    if change is not None or any(entry.code in _INCREASE_ONLY for entry in analysis.restrictions):
+        return OrdinaryProposals(analysis, scope, slots, change, limits=tuple(limits))
+
+    blocked_slots = frozenset(
+        slot.working_slot
+        for slot in analysis.slots
+        if any(item.code in _LOCAL_INCREASE for item in slot.restrictions)
+    )
+    change, confirmation, load_limits = external_increase(analysis, blocked_slots)
+    limits.extend(load_limits)
+    if change is not None:
+        return OrdinaryProposals(
+            analysis, scope, slots, change, load_confirmation=confirmation, limits=tuple(limits)
+        )
+
+    candidates = []
+    for (slot, measured), proposed in zip(sources, slots, strict=True):
+        if proposed.baseline is None or slot.working_slot in blocked_slots:
+            continue
+        candidate, limitation = repetition_candidate(slot, measured, performance, proposed.baseline)
+        if candidate is not None:
+            candidates.append(candidate)
+        if limitation is not None:
+            limits.append(limitation)
+    candidates.sort(
+        key=lambda item: (-item.reliable_additional_reserve, item.change.affected_slots)
+    )
+    change = candidates[0].change if candidates else None
+    return OrdinaryProposals(
+        analysis, scope, slots, change, tuple(candidates), confirmation, tuple(limits)
+    )

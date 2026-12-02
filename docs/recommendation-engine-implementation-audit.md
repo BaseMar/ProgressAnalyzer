@@ -441,6 +441,47 @@ frozen semantic baseline tests passed unchanged. An earlier concurrent run
 hit an existing Streamlit test's three-second timeout. The case passed in
 isolation and on the subsequent full runs.
 
+### Phase 4.6 ordinary repetition and external-load proposals
+
+[`propose_ordinary_progression`](../metrics/vnext_ordinary_proposals.py)
+consumes `HistoryAnalysis` and returns immutable
+[`OrdinaryProposals`](../models/progression_vnext/proposal.py). The result
+keeps actual observations, per-slot maintenance or provisional sources,
+confirmation dates, ranked repetition alternatives, and the affected
+targets of at most one ordinary change. It preserves the original
+restrictions, evidence and secondary findings for Phase 4.10. The deployed
+recommendation service has no call path to this component.
+
+| Approved rules | Proposal implementation |
+| --- | --- |
+| 3.2–3.3, C06–C08 | [Repetition proposals](../metrics/vnext_repetition.py) retain the recorded setting and planned reserve. One reliable execution with additional reserve can support one added repetition. Exact reserve needs the latest three consecutive comparable dates with non-decreasing repetitions and adequate reserve. Below the minimum, three stable or improving dates and the latest additional reserve can support one added repetition toward the floor. Earlier fallback targets remain provisional. |
+| C06 and C02 | [Corroboration](../metrics/vnext_proposal_evidence.py) requires recorded witnesses on two earlier dates for explicit working reserve above the threshold. For repetitions each witness must already attain the proposed quantity with sufficient reserve, or support the same one-repetition attempt through recorded additional reserve. For load, each witness comes from a complete ceiling-qualified execution at the matching vector. High readings do not count as independent witnesses. Same-day records remain visible, and contradictory records interrupt the witness search. Ranking uses the reliably supported reserve and earlier slot as the tie-breaker. |
+| 3.4, C15 and C25 | [External-load proposals](../metrics/vnext_external_load.py) confirm actual complete executions on two consecutive dates, at matching required-slot load vectors, at ceiling and at or above planned reserve. Weak, incomplete or incompatible observations interrupt confirmation. The structural coverage guard preserves unambiguously extra sets and rejects ambiguous extras. Each accepted change uses one available step. Exact normalized arithmetic enforces the inclusive percentage cap. |
+| C17 | Equalization requires verified incidental mixed-load intent and a non-increasing vector. The first lighter slot with a supported step no higher than the first-set anchor changes. Other slots keep their supported targets. Unknown intent, deliberate programming and adjacent rises rule out this path. |
+| 3.5, C09–C12, C21–C22 | Reduction requires non-severe persistence, repeated minimum failure and an attained same-setting baseline in the shared pre-decline evidence. Each affected slot needs its own positive available downward step within the cap. A reduction prevents concurrent increases. Severe and severe-history review conditions withhold automatic targets. Confirmed regression blocks increases while the affected-slot reduction check remains separate. Persistent plateau restricts its applicable scope. |
+| 3.7 and C14 | Supported maintenance keeps recorded settings and caps only prospective above-ceiling quantities. Below-floor quantities and older missing-slot sources stay provisional. Unknown quantities or unavailable settings remain unresolved. Material order and prescription changes carry their source evidence into deferred context adaptation. |
+
+Bodyweight and assisted sets can supply ordinary repetition evidence at their
+verified recorded settings. Their setting changes belong to Phase 4.7. Timed
+work belongs to Phase 4.8. Known deload and return cases are handed off to
+Phase 4.9. The ordinary scope only opens after a known deload when a later
+compatible complete ordinary execution establishes a recorded baseline. Phase
+4.10 owns final context adaptation, decision priority across domains, confidence,
+notices and explanations. The proposal layer selects a single compatible
+ordinary change while retaining the evidence for that later resolution.
+
+The Phase 4.5 follow-up workflow ran successfully on the starting revision
+`a00f835323f8a62aa8b55a40fe008ed7845845fb`. Python 3.11 and 3.12 each
+passed 1,213 tests, and Docker Compose acceptance passed.
+[GitHub Actions run 46867899887](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/46867899887)
+
+Phase 4.6 validation ran on Python 3.12.2 in a clean committed-code export
+with the six scoped source and test files overlaid. All 104 new cases
+passed. The focused suite passed 625 tests with 22 PostgreSQL-only skips.
+The full SQLite-only suite passed 1,261 tests with 56 PostgreSQL-only skips.
+With disposable PostgreSQL 17.12 and psycopg2, the full suite passed 1,317
+tests with zero skips. All 10 frozen semantic baseline tests passed unchanged.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -449,7 +490,7 @@ isolation and on the subsequent full runs.
 | 4.3 · History selection engine | 4.2 contracts; approved C01–C05, C14–C16 and C25 evidence rules. | Implemented internally in `db/vnext_history.py`, `metrics/vnext_history.py` and `metrics/vnext_history_sets.py`. Uses the existing Session Provenance and read-cache infrastructure. | 5/56/21 boundaries, order across SQLite/PostgreSQL, duplicate/tied/missing times, alternate/retained matches, gaps, future data, relevant vs unrelated omissions. Phase 4.4 can consume the immutable results without changing public routing. |
 | 4.4 · Set-level performance analyzer | 4.2–4.3; approved C04, C06–C09, C15–C16 and C25 set rules. | Implemented internally in `metrics/vnext_performance.py`, `metrics/vnext_set_measurement.py` and `models/progression_vnext/performance.py`. Shares existing purpose and load semantics and leaves deployed analytics untouched. | Validated measurement state, reserve and minimum boundaries, timed work, nominal-load components and mass spread, per-slot continuity and provisional identity. Phase 4.5 receives measured groups and independent comparison windows. |
 | 4.5 · Regression and plateau analyzer | 4.4; approved C08–C13, C19 and C21 regression, plateau and timed evidence rules. | Implemented internally through `metrics/vnext_history_assessment.py`, with exact comparisons, baseline establishment, severe history and designated plateau windows. | Capacity 2/4/25%, timed 5 s/10% and 10 s/25%, frozen median, repeated start failure, median/span thresholds and independent-set flags. Phase 4.6 receives evidence and scoped restrictions for its proposal rules. |
-| 4.6 · Rep and external-load progression | 4.4–4.5; approved C07, C09, C14, C15 and C17 progression rules. | Pure proposals adjacent to `metrics/progression_rules.py`. Additional-reserve and exact-reserve pathways, controlled below-minimum path, complete load confirmations and one-setting equalization/reduction. No mixed-intent inference, e1RM setting or active routing. | One versus three and one versus two histories, reserve ranking/tie, failure interruption, 10% boundaries, affected-set reset and intentional/ascending patterns. Exit with one allowed change and evidenced reasons. |
+| 4.6 · Rep and external-load progression | 4.4–4.5; approved C06–C12, C14–C17 and C21–C25 progression rules. | Implemented internally through `metrics/vnext_ordinary_proposals.py` with independent repetition and complete external-load evidence, equipment steps, equalization and qualified reduction. | One versus three and one versus two histories, high-RIR corroboration, reserve ranking, interruptions, 10% boundaries, affected-set resets and phase handoffs. Later phases receive immutable proposals without deployed routing changes. |
 | 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Use `models/set_load.py` and recommendation-specific comparison and setting arithmetic. Scope to semantically valid settings and explicitly available added/assistance steps. | Full-window tolerance, matching actual settings, unknowns, nominal limit, both directions of assistance and reduction, zero/variant gate, no equalization. Exit with conditional outputs grounded in reference load. |
 | 4.8 · Timed exercise engine | 4.4–4.5; equipment contracts from 4.6–4.7 and approved C19. | Pure duration decisions with shared restrictions and load checks. No rep RIR or seconds-to-load conversion. | Three-observation qualifier, one set, floor/20%/five seconds/remaining ceiling, median ranking, below-floor targets, time-load limits, timed regression/plateau. Exit when all timed evidence and units are independent of rep-only rules. |
 | 4.9 · Deload and return engine | 4.3–4.5; unit/load contracts from 4.7–4.8 and approved C05, C20 and C21. | Reuse `metrics/training_block.py` and historical source context. Separate phase-specific target builder, source age and restrictions, first ordinary baseline. Do not schedule deloads or add its manual editor. | Confirmed source cycle, moved/retained deload, omissions and incompatible inputs, feasible 30–40% steps/integers, high ordinary RIR, severe in both branches and fresh return. Exit when deload never seeds ordinary history. |
