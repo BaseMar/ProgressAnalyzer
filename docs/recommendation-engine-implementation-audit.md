@@ -562,6 +562,57 @@ The full SQLite-only suite passed 1,432 tests with 56 PostgreSQL-only skips.
 With disposable PostgreSQL 17.12 and psycopg2, the full suite passed 1,488
 tests with zero skips.
 
+### Phase 4.9 deload and ordinary return proposals
+
+The [cycle verifier](../metrics/vnext_cycle.py) uses the existing seven-day
+training-block intervals. The [vNext history reader](../db/vnext_history.py)
+attaches the original version's saved block to verified historical assignments.
+The [phase proposal entry point](../metrics/vnext_phase_proposals.py) consumes
+`HistoryAnalysis` and returns [immutable phase evidence and targets](../models/progression_vnext/phase_proposal.py).
+These components remain internal. The deployed service continues to use its
+existing phase and recommendation rules.
+
+| Approved rules | Proposal implementation |
+| --- | --- |
+| 3.1, 3.10, C01, C03–C05 and C14 | Cycle membership uses the original assignment, plan creation identity, version, position or lineage, and scheduled and performed dates under saved block settings. A moved deload uses its scheduled deload cycle. A workout scheduled as ordinary and performed in deload uses its performed deload cycle. A verified ordinary source has both dates in the ordinary part of its cycle. The latest possible source is selected before checking completeness, adaptation, the 56-day age limit and the separate 21-day scheduled gap. An omission, unknown or incomplete source stays visible and withholds automatic targets. |
+| 3.8–3.10 and C16–C20 | External repetition deload steps down the verified weight grid to the highest available positive setting in the inclusive 30–40% reduction interval. Bodyweight and assisted repetitions and timed work choose the largest feasible positive integer quantity in that interval, keeping recorded load settings. The comparison uses actual quantities and checks any prospective ceiling cap against the same interval. One unsupported slot withholds all targets. Targets retain all required slots and carry source and exact achieved reduction. |
+| C20, C24–C25 | Repetition deload uses a separate RIR 3–4 band by default. Ordinary RIR 4 or higher needs a provenance-bearing explicit alternative with a minimum at least as high as the ordinary reserve. Timed work carries no band. An unavailable deload carries neither a reserve target nor an ordinary manual-start authorization. |
+| 3.5–3.6, 3.10–3.11 and C21–C22 | The phase handler consumes unresolved severe regression and expired-evidence review restrictions. A configured return can reuse the last compatible ordinary source without an increase. A recorded, complete ordinary workout meeting its minimum and reserve establishes the fresh baseline after the boundary and any applicable severe recovery. History resets direct repetition, duration, common-load, regression and plateau comparisons at the boundary, while keeping earlier evidence available for C21. |
+
+The previous configured deload interval creates a return boundary even when
+no deload workout was recorded. A verified moved deload can shift the
+boundary. An omitted or unrelated deload remains visible without shifting it.
+Mixed-phase records on the moved-deload date remain a comparison barrier.
+The next date can establish a return when the other criteria pass.
+
+Retained provenance establishes the stored phase independently of current
+settings. If the original version is gone, it can no longer prove the saved
+cycle. Changed block settings and unresolved assignments require review where
+history cannot establish the relevant cycle. The earlier vNext return test
+now checks that an unverified historical deload cannot be cleared based on a
+later date alone. Verified return and reset paths have separate coverage.
+
+Phase 4.10 can consume the phase kind, source and boundary, target or
+limitation evidence, reserve band and fresh-baseline status. Phase 4.11 must
+populate the upcoming block from the scheduled version, preserve its original
+scheduled date for moved workouts, and supply position and equipment context
+through the existing inputs. Explicit reserve alternatives are accepted only
+as provenance-bearing in-memory inputs. No new configuration is persisted.
+
+The Phase 4.8 workflow passed on
+`607ec5ab7a497cc4cbf4265a269069c12e6190b0`. Both Python jobs passed
+1,488 tests with zero skips, and Docker Compose acceptance passed.
+[GitHub Actions run 46940334486](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/46940334486)
+
+Phase 4.9 validation used Python 3.12.2 and a clean committed-code export
+with the scoped source and tests overlaid. All 83 pure phase cases and the
+10 frozen semantic baseline cases passed. The focused vNext and legacy
+suite passed 916 tests with 24 PostgreSQL-only skips. The full SQLite-only
+suite passed 1,517 tests with 58 PostgreSQL-only skips. With disposable
+PostgreSQL 17.12 and psycopg2, the full suite passed 1,575 tests with zero
+skips. The revision-date fixture was then made independent of the wall clock,
+and its focused SQLite suite passed.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -573,7 +624,7 @@ tests with zero skips.
 | 4.6 · Rep and external-load progression | 4.4–4.5; approved C06–C12, C14–C17 and C21–C25 progression rules. | Implemented internally through `metrics/vnext_ordinary_proposals.py` with independent repetition and complete external-load evidence, equipment steps, equalization and qualified reduction. | One versus three and one versus two histories, high-RIR corroboration, reserve ranking, interruptions, 10% boundaries, affected-set resets and phase handoffs. Later phases receive immutable proposals without deployed routing changes. |
 | 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Implemented internally in `metrics/vnext_bodyweight_load.py` with shared complete confirmation and one ordinary proposal output. | Full-window mass tolerance, both assistance directions, verified equipment steps, nominal limits and variant boundaries. Conditional evidence is available for later confidence assignment. |
 | 4.8 · Timed exercise engine | 4.4–4.5; equipment contracts from 4.6–4.7 and approved C19. | Implemented internally in `metrics/vnext_timed.py` and the shared ordinary proposal entry point. Duration and common-load confirmations use their own seconds-based prerequisites. | Three-date qualification, bounded one-slot increments, median ranking and provisional targets, common-setting limits, and regression reductions. Phase 4.9 receives the existing phase deferrals and Phase 4.10 receives timed proposal evidence. |
-| 4.9 · Deload and return engine | 4.3–4.5; unit/load contracts from 4.7–4.8 and approved C05, C20 and C21. | Reuse `metrics/training_block.py` and historical source context. Separate phase-specific target builder, source age and restrictions, first ordinary baseline. Do not schedule deloads or add its manual editor. | Confirmed source cycle, moved/retained deload, omissions and incompatible inputs, feasible 30–40% steps/integers, high ordinary RIR, severe in both branches and fresh return. Exit when deload never seeds ordinary history. |
+| 4.9 · Deload and return engine | 4.3–4.5; unit/load contracts from 4.7–4.8 and approved C05, C20 and C21. | Implemented internally in `metrics/vnext_cycle.py` and `metrics/vnext_phase_proposals.py`. Uses saved block context, exact source evidence and the existing safety assessment. | Verified cycle and source, feasible 30–40% settings or quantities, reserve limits, restriction priority and fresh ordinary confirmations. Phase 4.10 receives immutable phase proposals and evidence. |
 | 4.10 · Decision resolver and evidence | 4.2–4.9; approved C22–C24 restriction, confidence and preview rules. | Pure resolver and formatter contract. One primary action with individually attributable decisions and secondary signals. Keep exercise and set restrictions distinct. | Pairwise priority collisions, missing RIR vs independent sets, severe vs reduction/deload, plateau vs progression, confidence floor, reason/evidence stability. Exit when the approved order is enforceable and every output has an evidenced explanation. |
 | 4.11 · Engine integration | 4.10 and approved C24 preview-only workflow. Use the approved in-memory capabilities and existing schema/configuration formats. | `services/recommendations.py`, prepared/direct/ordinary adapters, starting-load integration, shared UI, note and insights. Introduce the new rules version at the single approved switch. Build adapters for callers and preserve repository boundaries. | Same inputs from both service routes, cache commits/rollbacks, manual scope, read-only database fingerprints, Streamlit rendering and TXT round trips. Exit with end-to-end parity and no regression of the Phase 2 guards. |
 | 4.12 · Semantic validation and release gate | Integrated 4.11 and owner-approved SD01–SD09 categories. Actual differences still require review. | Synthetic baseline tooling, invariant and integration suites, maintained docs. Compare and classify every diff before any approved reference update. Release and any migration require separate approval. | Complete SQLite/PostgreSQL suites for supported Python versions, Ruff/format, Docker Compose, persistence parity, reproducibility and query/performance measurements. Exit only with reviewed acceptance evidence and explicit release scope. |

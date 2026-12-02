@@ -56,9 +56,7 @@ def _exercise_limit(code, refs=EvidenceRefs()):
 
 def _analyze_days(history):
     for day in history.days:
-        relevant = tuple(
-            item for item in day.observations if HistoryReason.OTHER_OCCURRENCE not in item.reasons
-        )
+        relevant = tuple(item for item in day.observations if item.ordinary_relevant)
         if not relevant:
             continue
         sources = tuple(item.evidence.event.source for item in relevant)
@@ -90,7 +88,7 @@ def _analyze_days(history):
         )
 
 
-def slot_comparison_problem(item):
+def slot_comparison_problem(item, *, require_body_mass=True):
     """Name the measurement or attribution issue that stops a direct comparison."""
     if item.quantity_state is not MeasurementState.VALID:
         return f"quantity_{item.quantity_state}"
@@ -100,7 +98,11 @@ def slot_comparison_problem(item):
         return f"load_setting_{item.setting_state}"
     if item.assessment.evidence.classification is not EvidenceClass.COMPARABLE:
         return "set_evidence_not_comparable"
-    if item.loading.load_type != "external" and item.loading.body_mass_kg is None:
+    if (
+        require_body_mass
+        and item.loading.load_type != "external"
+        and item.loading.body_mass_kg is None
+    ):
         return "body_mass_missing"
     return None
 
@@ -159,8 +161,8 @@ def slot_comparison_window(days, slot, policy):
             break
         selected.append(SlotDay(day.history.performed_on, current))
         observations = proposed
-        if HistoryReason.CONSECUTIVE_GAP in day.history.boundaries:
-            stop = _exercise_limit(HistoryReason.CONSECUTIVE_GAP.value, day.refs)
+        if day.history.comparison_boundary is not None:
+            stop = _exercise_limit(day.history.comparison_boundary.value, day.refs)
             break
     return tuple(reversed(selected)), stop
 
@@ -196,7 +198,7 @@ def _provisional_source(days, slot, policy):
                     restrictions=(*source.assessment.restrictions, restriction),
                 ),
             )
-        if HistoryReason.CONSECUTIVE_GAP in day.history.boundaries:
+        if day.history.comparison_boundary is not None:
             break
     return None
 

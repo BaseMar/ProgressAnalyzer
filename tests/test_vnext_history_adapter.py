@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, time, timedelta
+from unittest.mock import patch
 
 from sqlalchemy import event, select
 
@@ -16,8 +17,15 @@ from db.schema import define_base_tables
 from db.session_provenance import clear_retained_session_context
 from db.set_classifications import classifications
 from db.set_loads import insert_set_load
-from db.training_plans import exercise_lineage, exercises, plans, save_training_plan
+from db.training_plans import (
+    delete_training_plan,
+    exercise_lineage,
+    exercises,
+    plans,
+    save_training_plan,
+)
 from db.vnext_history import load_history_candidates
+from metrics.vnext_cycle import source_cycle
 from metrics.vnext_history import select_history
 from models.progression_vnext.context import (
     ExercisePosition,
@@ -304,10 +312,69 @@ def test_known_normal_and_detached_deload_keep_source_context(fresh_engine):
     assert set(raw) == {1, 2}
     assert raw[1].context.phase is HistoricalPhase.NORMAL
     assert raw[2].context.phase is HistoricalPhase.DELOAD
+    assert raw[1].context.block == raw[2].context.block == source.draft.progression
     result = select_history(context, raw.values())
     assert result.deload_observations[0].evidence.event.source.session_id == 2
     assert not result.ordinary_window
     assert result.latest_ordinary_execution_date == normal
+
+
+def test_moved_deload_retains_original_block_until_the_source_version_is_deleted(fresh_engine):
+    setup(fresh_engine)
+    saved = ProgressionSettings(START, 6)
+    original = plan(fresh_engine, PRESS, settings=saved)
+    scheduled = START + timedelta(weeks=5)
+    performed = START + timedelta(weeks=6)
+    record(fresh_engine, 1, performed, 11)
+    day_id = slot(fresh_engine, original, scheduled).day_id
+    assign_scheduled_session(fresh_engine, day_id, scheduled, 1)
+    block_next = ProgressionSettings(performed, 7)
+    with patch("db.training_plans.date") as calendar:
+        calendar.today.return_value = performed
+        current = save_training_plan(
+            fresh_engine,
+            replace(original.draft, effective_from=performed, progression=block_next),
+            plan_id=original.plan_id,
+        )
+    upcoming_context = replace(upcoming(fresh_engine, current, on=performed), block=block_next)
+    (linked,) = load_history_candidates(fresh_engine, upcoming_context)
+    assert linked.context.block == saved
+    assert linked.context.phase is HistoricalPhase.DELOAD
+    assert linked.context.position.version_id == original.version_id
+    assert linked.context.scheduled_date == scheduled
+    assert linked.source.performed_on == performed
+    assert source_cycle(linked, upcoming_context).cycle_start == START
+    unassign_scheduled_session(fresh_engine, day_id, scheduled, 1)
+    assert load_history_candidates(fresh_engine, upcoming_context) == (linked,)
+    assert delete_training_plan(fresh_engine, original.plan_id)
+    (detached,) = load_history_candidates(fresh_engine, upcoming_context)
+    assert detached.context.phase is HistoricalPhase.DELOAD
+    assert detached.context.position == linked.context.position
+    assert detached.context.block is None
+    assert source_cycle(detached, upcoming_context) is None
+
+
+def test_ordinary_scheduled_work_performed_in_saved_deload_week_is_deload(fresh_engine):
+    setup(fresh_engine)
+    settings = ProgressionSettings(START, 6)
+    original = plan(fresh_engine, PRESS, settings=settings)
+    scheduled = START + timedelta(weeks=4)
+    performed = START + timedelta(weeks=5)
+    on = START + timedelta(weeks=6)
+    record(fresh_engine, 1, performed, 11)
+    assign_scheduled_session(
+        fresh_engine, slot(fresh_engine, original, scheduled).day_id, scheduled, 1
+    )
+    context = replace(upcoming(fresh_engine, original, on=on), block=settings)
+    (evidence,) = load_history_candidates(fresh_engine, context)
+    assert evidence.context.phase is HistoricalPhase.DELOAD
+    assert (
+        evidence.context.scheduled_date == scheduled and evidence.source.performed_on == performed
+    )
+    assert source_cycle(evidence, context).deload_start == performed
+    assert select_history(context, (evidence,)).return_boundary.performed_deloads.executions == (
+        evidence.source,
+    )
 
 
 def test_adapter_reads_only_and_refreshes_in_existing_read_scope(fresh_engine):

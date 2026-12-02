@@ -11,7 +11,8 @@ from metrics.vnext_external_load import (
     external_setting_available,
 )
 from metrics.vnext_performance import measured_set_refs
-from metrics.vnext_proposal_evidence import combine_refs, required_measurements
+from metrics.vnext_phase_proposals import propose_phase_progression
+from metrics.vnext_proposal_evidence import combine_refs
 from metrics.vnext_repetition import repetition_candidate
 from metrics.vnext_timed import rank_timed_candidates, timed_candidate
 from models.progression_vnext.context import MeasurementUnit, ScheduledPhase
@@ -37,40 +38,16 @@ _SEVERE = frozenset(("unresolved_severe_regression", "severe_history_needs_basel
 _LOCAL_INCREASE = frozenset(("manual_baseline_review", "persistent_set_plateau"))
 
 
-def _return_requires_baseline(performance):
-    history = performance.history
-    boundary = max(
-        (item.evidence.event.source.performed_on for item in history.deload_observations),
-        default=None,
-    )
-    if boundary is None:
-        return False
-    for day in reversed(performance.measured_days):
-        if day.history.performed_on <= boundary:
-            break
-        if day.barriers:
-            continue
-        executions = tuple(
-            required_measurements(item, history.context.prescription.set_count)
-            for item in day.executions
-        )
-        if all(
-            required and all(item.minimum_attained is True for item in required)
-            for required in executions
-        ):
-            return False
-    return True
-
-
-def _scope(analysis):
-    performance = analysis.performance
-    context = performance.history.context
+def _scope(analysis, phase):
+    context = analysis.performance.history.context
     if context.phase is ScheduledPhase.DELOAD:
         return ProposalScope.DELOAD_DEFERRED
     if context.phase is ScheduledPhase.NOT_STARTED:
         return ProposalScope.PHASE_DEFERRED
-    if _return_requires_baseline(performance):
+    if phase is not None and phase.requires_ordinary_return:
         return ProposalScope.RETURN_DEFERRED
+    if phase is not None and phase.limits:
+        return ProposalScope.BASELINE_REVIEW
     restrictions = {item.code for item in analysis.restrictions}
     if restrictions & _SEVERE:
         return ProposalScope.BASELINE_REVIEW
@@ -185,11 +162,19 @@ def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals
     context = performance.history.context
     timed = context.prescription.unit is MeasurementUnit.SECONDS
     quantity_action = Action.INCREASE_TIME if timed else Action.INCREASE_REPS
-    scope = _scope(analysis)
+    phase = (
+        propose_phase_progression(analysis)
+        if context.phase in (ScheduledPhase.NORMAL, ScheduledPhase.UNCONFIGURED)
+        and (context.block is not None or performance.history.return_boundary is not None)
+        else None
+    )
+    scope = _scope(analysis, phase)
     limits = [
         ProposalLimit(None, entry.code, entry.evidence, entry.working_slot)
         for entry in analysis.restrictions
     ]
+    if phase is not None:
+        limits.extend(phase.limits)
     slots = []
     sources = tuple(zip(analysis.slots, performance.slots, strict=True))
     for slot, measured in sources:

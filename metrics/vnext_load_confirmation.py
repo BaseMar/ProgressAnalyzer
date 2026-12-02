@@ -13,7 +13,6 @@ from metrics.vnext_proposal_evidence import (
 )
 from models.progression_vnext.context import MeasurementUnit
 from models.progression_vnext.evidence import EvidenceRefs
-from models.progression_vnext.history import HistoryReason
 from models.progression_vnext.performance import MeasuredSet, SlotDay
 from models.progression_vnext.proposal import ProposalLimit
 
@@ -107,8 +106,8 @@ def _load_window(days, prescription, policy, convention, action):
                 stop = ProposalLimit(action, problem, evidence)
                 break
         selected.append(current)
-        if HistoryReason.CONSECUTIVE_GAP in day.history.boundaries:
-            stop = ProposalLimit(action, "consecutive_gap", day.refs)
+        if day.history.comparison_boundary is not None:
+            stop = ProposalLimit(action, day.history.comparison_boundary.value, day.refs)
             break
     return tuple(reversed(selected)), stop
 

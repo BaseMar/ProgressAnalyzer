@@ -677,15 +677,14 @@ def test_scope_and_phase_defer_before_any_ordinary_numbers(event, target, expect
     assert code in codes(result)
 
 
-def test_return_defers_until_an_actual_compatible_full_ordinary_baseline():
+def test_return_without_verified_block_context_requires_review_even_after_recorded_work():
     earlier = logged(1, 13)
     deload = logged(2, 5, loads=(40, 40), context=replace(CONTEXT, phase=HistoricalPhase.DELOAD))
     assert propose(earlier, deload).scope is ProposalScope.RETURN_DEFERRED
     assert propose(earlier, deload, partial(logged(3))).scope is ProposalScope.RETURN_DEFERRED
     returned = propose(earlier, deload, logged(3))
-    assert (
-        returned.scope is ProposalScope.ORDINARY and returned.change.action is Action.INCREASE_REPS
-    )
+    assert returned.scope is ProposalScope.RETURN_DEFERRED and returned.change is None
+    assert "upcoming_phase_context_unverified" in codes(returned)
 
 
 def test_proposals_are_deterministic_and_nested_collections_are_immutable():

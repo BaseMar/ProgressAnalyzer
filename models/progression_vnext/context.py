@@ -5,6 +5,7 @@ from datetime import date, datetime
 from enum import StrEnum
 
 from models.progression_vnext._validation import instance, integer, items, number, text
+from models.training_plan import ProgressionSettings
 
 
 class MeasurementUnit(StrEnum):
@@ -92,6 +93,7 @@ class HistoricalContext:
     position: ExercisePosition | None = None
     prescription: Prescription | None = None
     scheduled_date: date | None = None
+    block: ProgressionSettings | None = None
 
     def __post_init__(self):
         instance(self.phase, HistoricalPhase, "historical phase")
@@ -103,6 +105,8 @@ class HistoricalContext:
             instance(self.prescription, Prescription, "historical prescription")
         if self.scheduled_date is not None and type(self.scheduled_date) is not date:
             raise ValueError("The historical scheduled date must be a date")
+        if self.block is not None:
+            instance(self.block, ProgressionSettings, "historical source block")
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +146,7 @@ class UpcomingContext:
     as_of: date
     scheduled_date: date
     equipment: EquipmentCapabilities = EquipmentCapabilities()
+    block: ProgressionSettings | None = None
 
     def __post_init__(self):
         integer(self.actual_exercise_id, "actual_exercise_id")
@@ -150,6 +155,8 @@ class UpcomingContext:
         instance(self.prescription, Prescription, "upcoming prescription")
         instance(self.phase, ScheduledPhase, "scheduled phase")
         instance(self.equipment, EquipmentCapabilities, "equipment capabilities")
+        if self.block is not None:
+            instance(self.block, ProgressionSettings, "upcoming saved block")
         if type(self.as_of) is not date or type(self.scheduled_date) is not date:
             raise ValueError("Evaluation and scheduled dates must be dates")
         if self.scheduled_date < self.as_of:

@@ -76,7 +76,11 @@ def _expired_severe_coverage_needs_review(days, slot, latest, timed, policy):
         newest = day.history.performed_on
         oldest = newest
         start = max(0, end - policy.history.max_executions + 1)
-        for earlier in reversed(days[start:end]):
+        for earlier, following in zip(
+            reversed(days[start:end]), reversed(days[start + 1 : end + 1]), strict=True
+        ):
+            if HistoryReason.DELOAD_RESET in following.history.boundaries:
+                break
             earlier_date = earlier.history.performed_on
             if (oldest - earlier_date).days > policy.history.max_consecutive_gap_days or (
                 newest - earlier_date
@@ -169,6 +173,8 @@ def assess_establishment(days, slot, policy, changes):
             failures.append(records)
         else:
             consecutive = False
+        if HistoryReason.DELOAD_RESET in day.history.boundaries:
+            break
         if HistoryReason.CONSECUTIVE_GAP in day.history.boundaries:
             blocked = _slot_limit("establishment_gap", slot, day.refs)
             break

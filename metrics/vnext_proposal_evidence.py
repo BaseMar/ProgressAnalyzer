@@ -33,12 +33,16 @@ def recorded_rir(item):
     return item.assessment.evidence.observation.rir
 
 
-def required_measurements(execution, count):
+def required_measurements(execution, count, *, require_body_mass=True):
     """Keep actual same-occurrence coverage, including the structural extra-set guard."""
     if execution.observation.evidence.completeness is not ExecutionCompleteness.COMPLETE:
         return ()
     required = tuple(execution.slot(number) for number in range(1, count + 1))
-    if any(item is None or slot_comparison_problem(item) is not None for item in required):
+    if any(
+        item is None
+        or slot_comparison_problem(item, require_body_mass=require_body_mass) is not None
+        for item in required
+    ):
         return ()
     return required
 

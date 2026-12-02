@@ -16,7 +16,7 @@ from db.session_provenance import (
     recorded_date,
 )
 from db.training_plans import days, exercises, plans, progression_settings, versions
-from metrics.vnext_history import same_planned_position
+from metrics.vnext_cycle import same_planned_position
 from models.progression_vnext.context import (
     ExercisePosition,
     HistoricalContext,
@@ -36,6 +36,7 @@ from models.progression_vnext.evidence import (
 )
 from models.progression_vnext.policy import VNextPolicy
 from models.set_load import SetLoad
+from models.training_plan import ProgressionSettings
 
 
 def _session_rows(connection, upcoming, policy):
@@ -91,22 +92,32 @@ def _source_identity(source):
     return source["plan_id"], source["plan_created_at"], source["version_id"], source["day_id"]
 
 
-def _unconfigured_sources(connection, sources):
-    unknown_versions = {s["version_id"] for s in sources.values() if s["phase"] == "unknown"}
-    if not unknown_versions:
-        return set()
+def _source_blocks(connection, sources):
+    source_versions = {s["version_id"] for s in sources.values()}
+    if not source_versions:
+        return {}
     query = (
-        select(plans.c.plan_id, plans.c.created_at, versions.c.version_id, days.c.day_id)
-        .select_from(versions.join(plans).join(days).outerjoin(progression_settings))
-        .where(
-            versions.c.version_id.in_(unknown_versions), progression_settings.c.version_id.is_(None)
+        select(
+            plans.c.plan_id,
+            plans.c.created_at,
+            versions.c.version_id,
+            days.c.day_id,
+            progression_settings.c.block_start,
+            progression_settings.c.block_weeks,
         )
+        .select_from(versions.join(plans).join(days).outerjoin(progression_settings))
+        .where(versions.c.version_id.in_(source_versions))
     )
     # A missing original version (or recycled plan identity) proves nothing.
-    return {tuple(row) for row in connection.execute(query)}
+    blocks = {}
+    for plan_id, created, version_id, day_id, start, weeks in connection.execute(query):
+        blocks[plan_id, created, version_id, day_id] = (
+            ProgressionSettings(recorded_date(start), weeks) if start is not None else None
+        )
+    return blocks
 
 
-def _historical_context(source, target, phase, preceding):
+def _historical_context(source, target, phase, preceding, block):
     return HistoricalContext(
         phase=phase,
         planned_exercise_id=target["exercise_id"],
@@ -129,6 +140,7 @@ def _historical_context(source, target, phase, preceding):
             target["target_rir"],
         ),
         scheduled_date=recorded_date(source["scheduled_date"]),
+        block=block,
     )
 
 
@@ -159,22 +171,24 @@ def _resolve_targets(targets, occurrences):
         yield target, match, attribution
 
 
-def _contexts_and_omissions(source, session_source, occurrences, upcoming, unconfigured):
+def _contexts_and_omissions(source, session_source, occurrences, upcoming, blocks):
     assignments = {}
     ambiguous_ids = set()
     omissions = []
     phase = HistoricalPhase.UNKNOWN
     if source is not None:
+        identity = _source_identity(source)
+        block = blocks.get(identity)
         phase = (
             HistoricalPhase.ORDINARY_UNCONFIGURED
-            if source["phase"] == "unknown" and _source_identity(source) in unconfigured
+            if source["phase"] == "unknown" and identity in blocks and block is None
             else HistoricalPhase(source["phase"])
         )
         targets = sorted(source["targets"], key=lambda target: target["position"])
         preceding = []
         for target, match, attribution in _resolve_targets(targets, occurrences):
             preceding_ids = tuple(preceding) if len(preceding) == target["position"] - 1 else None
-            context = _historical_context(source, target, phase, preceding_ids)
+            context = _historical_context(source, target, phase, preceding_ids, block)
             if match is not None:
                 assignments[match] = context, attribution
             elif attribution is Attribution.AMBIGUOUS:
@@ -235,7 +249,7 @@ def load_history_candidates(
         linked = linked_session_provenance(connection, session_ids)
         sources = detached_session_provenance(connection, tuple(set(session_ids) - linked.keys()))
         sources.update(linked)
-        unconfigured = _unconfigured_sources(connection, sources)
+        blocks = _source_blocks(connection, sources)
         occurrences = defaultdict(dict)
         for row in connection.execute(
             select(actual_exercises)
@@ -260,7 +274,7 @@ def load_history_candidates(
             ExecutionSource(session_id, performed_on, start_time=start),
             known,
             upcoming,
-            unconfigured,
+            blocks,
         )
         output.extend(omissions)
         for occurrence, exercise in known.items():

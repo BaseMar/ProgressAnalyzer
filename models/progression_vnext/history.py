@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 
+from models.progression import TrainingBlockPhase
 from models.progression_vnext._validation import items
 from models.progression_vnext.context import HistoricalPhase, UpcomingContext
-from models.progression_vnext.evidence import ExecutionEvidence, RecordedExecution
+from models.progression_vnext.evidence import EvidenceRefs, ExecutionEvidence, ExerciseOmission
 from models.progression_vnext.policy import VNextPolicy
 
 
@@ -19,6 +20,7 @@ class HistoryReason(StrEnum):
     OMISSION = "omission"
     UNKNOWN_PHASE = "unknown_phase"
     DELOAD = "deload"
+    UNRELATED_DELOAD = "unrelated_deload"
     UNKNOWN_PRESCRIPTION = "unknown_prescription"
     UNIT_CHANGED = "unit_changed"
     PRESCRIPTION_CHANGED = "prescription_changed"
@@ -32,6 +34,7 @@ class HistoryReason(StrEnum):
     LOAD_COMPARISON_PENDING = "load_comparison_pending"
     LOAD_CHANGED = "load_changed"
     CONSECUTIVE_GAP = "consecutive_gap"
+    DELOAD_RESET = "deload_confirmation_reset"
     SAME_DAY_ORDER_UNKNOWN = "same_day_order_unknown"
 
 
@@ -42,6 +45,20 @@ class HistoryObservation:
 
     def __post_init__(self):
         items(self.reasons, HistoryReason, "history observation reasons")
+
+    @property
+    def relevant(self) -> bool:
+        return (
+            HistoryReason.OTHER_OCCURRENCE not in self.reasons
+            and HistoryReason.UNRELATED_DELOAD not in self.reasons
+        )
+
+    @property
+    def ordinary_relevant(self) -> bool:
+        event = self.evidence.event
+        return self.relevant and not (
+            isinstance(event, ExerciseOmission) and event.context.phase is HistoricalPhase.DELOAD
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +73,31 @@ class HistoryDay:
         items(self.observations, HistoryObservation, "history observations")
         items(self.boundaries, HistoryReason, "history boundaries")
 
+    @property
+    def comparison_boundary(self) -> HistoryReason | None:
+        return next(
+            (
+                reason
+                for reason in self.boundaries
+                if reason
+                in (
+                    HistoryReason.DELOAD_RESET,
+                    HistoryReason.CONSECUTIVE_GAP,
+                )
+            ),
+            None,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ReturnBoundary:
+    reference_cycle: TrainingBlockPhase | None
+    ordinary_from: date | None
+    source_before: date | None
+    performed_deloads: EvidenceRefs = EvidenceRefs()
+    omitted_deloads: EvidenceRefs = EvidenceRefs()
+    unverified_deloads: EvidenceRefs = EvidenceRefs()
+
 
 @dataclass(frozen=True, slots=True)
 class HistorySelection:
@@ -67,6 +109,7 @@ class HistorySelection:
     confirmation_candidate_dates: tuple[date, ...]
     latest_ordinary_execution_date: date | None
     continuation_gap_days: int | None
+    return_boundary: ReturnBoundary | None = None
 
     def __post_init__(self):
         items(self.days, HistoryDay, "history days")
@@ -88,8 +131,5 @@ class HistorySelection:
             if item.evidence.event.context.phase is HistoricalPhase.DELOAD
             and HistoryReason.EXPIRED not in item.reasons
             and HistoryReason.DUPLICATE_CONFLICT not in item.reasons
-            and (
-                not isinstance(item.evidence.event, RecordedExecution)
-                or HistoryReason.OTHER_OCCURRENCE not in item.reasons
-            )
+            and item.relevant
         )

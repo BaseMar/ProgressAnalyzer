@@ -1,14 +1,19 @@
 """Pure vNext history selection, independent of deployed recommendations."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from dataclasses import replace
 from itertools import groupby
 from math import isnan
 
+from metrics.vnext_cycle import (
+    historical_return_boundary,
+    recorded_cycle_starts,
+    same_planned_position,
+    unrelated_assignment,
+)
 from metrics.vnext_history_sets import inspect_set_coverage, verified_settings
 from models.progression_vnext.context import (
-    HistoricalContext,
     HistoricalPhase,
     MeasurementUnit,
     UpcomingContext,
@@ -33,39 +38,6 @@ from models.progression_vnext.policy import VNextPolicy
 _ORDINARY = (HistoricalPhase.NORMAL, HistoricalPhase.ORDINARY_UNCONFIGURED)
 _ATTRIBUTED = (Attribution.CONFIRMED, Attribution.UNAMBIGUOUS)
 _NAN = float("nan")
-
-
-def same_planned_position(source: HistoricalContext, upcoming: UpcomingContext) -> bool:
-    """Establish position identity for omission and repeated-occurrence relevance."""
-    earlier = source.position
-    active = upcoming.position
-    if source.planned_exercise_id != upcoming.planned_exercise_id or earlier is None:
-        return False
-    if any(
-        value is None
-        for value in (
-            earlier.plan_id,
-            earlier.plan_created_at,
-            active.plan_id,
-            active.plan_created_at,
-        )
-    ):
-        return False
-    same_plan = earlier.plan_id == active.plan_id
-    if same_plan and earlier.plan_created_at != active.plan_created_at:
-        return False
-    return bool(
-        (earlier.history_key and earlier.history_key == active.history_key)
-        or (
-            same_plan
-            and earlier.version_id is not None
-            and earlier.version_id == active.version_id
-            and earlier.day_id is not None
-            and earlier.day_id == active.day_id
-            and earlier.plan_exercise_id is not None
-            and earlier.plan_exercise_id == active.plan_exercise_id
-        )
-    )
 
 
 def _identity(event):
@@ -245,6 +217,10 @@ def _classify(event, conflict, role, upcoming, policy):
         reasons.append(HistoryReason.DUPLICATE_CONFLICT)
     if role is not None:
         reasons.append(role)
+    if event.context.phase is HistoricalPhase.DELOAD and unrelated_assignment(
+        event.context, upcoming
+    ):
+        reasons.append(HistoryReason.UNRELATED_DELOAD)
     if (upcoming.as_of - event.source.performed_on).days > policy.history.max_age_days:
         reasons.append(HistoryReason.EXPIRED)
     if isinstance(event, ExerciseOmission):
@@ -304,9 +280,7 @@ def _classify(event, conflict, role, upcoming, policy):
 
 
 def _relevant(observations):
-    return tuple(
-        item for item in observations if HistoryReason.OTHER_OCCURRENCE not in item.reasons
-    )
+    return tuple(item for item in observations if item.ordinary_relevant)
 
 
 def _load_conflict(observations):
@@ -318,10 +292,11 @@ def _load_conflict(observations):
     return False
 
 
-def _days(observations, policy):
+def _days(observations, policy, reset_dates):
     days = []
     previous_date = None
     previous_relevant = ()
+    pending_resets = deque(sorted(reset_dates))
     for day, items in groupby(
         observations, key=lambda item: item.evidence.event.source.performed_on
     ):
@@ -335,6 +310,10 @@ def _days(observations, policy):
         known = len(starts) <= 1 or (() not in times and len(times) == len(starts))
         gap = (day - previous_date).days if relevant and previous_date is not None else None
         boundaries = []
+        if relevant and pending_resets and day >= pending_resets[0]:
+            boundaries.append(HistoryReason.DELOAD_RESET)
+            while pending_resets and day >= pending_resets[0]:
+                pending_resets.popleft()
         if not known:
             boundaries.append(HistoryReason.SAME_DAY_ORDER_UNKNOWN)
         if gap is not None and gap > policy.history.max_consecutive_gap_days:
@@ -360,7 +339,7 @@ def _ordinary_window(days, max_executions):
         if count > max_executions:
             break
         window.append(day)
-        if not day.chronological_order_known or HistoryReason.CONSECUTIVE_GAP in day.boundaries:
+        if not day.chronological_order_known or day.comparison_boundary is not None:
             break
     return tuple(reversed(window))
 
@@ -397,11 +376,15 @@ def select_history(
     """
     ordered = _canonical_candidates(upcoming, candidates)
     roles = _occurrence_roles(ordered, upcoming)
-    observations = (
+    observations = tuple(
         _classify(event, conflict, roles.get(index), upcoming, policy)
         for index, (event, conflict) in enumerate(ordered)
     )
-    days = _days(observations, policy)
+    boundary = historical_return_boundary(upcoming, observations, policy)
+    resets = recorded_cycle_starts(upcoming, observations)
+    if boundary is not None and boundary.ordinary_from is not None:
+        resets.add(boundary.ordinary_from)
+    days = _days(observations, policy, resets)
     window = _ordinary_window(days, policy.history.max_executions)
     latest = next(
         (
@@ -423,4 +406,5 @@ def select_history(
         _confirmation_dates(window),
         latest,
         (upcoming.scheduled_date - latest).days if latest is not None else None,
+        boundary,
     )
