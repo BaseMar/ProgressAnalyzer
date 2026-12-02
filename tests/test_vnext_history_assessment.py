@@ -490,6 +490,68 @@ def test_expired_evidence_is_review_limitation_and_never_part_of_a_new_compariso
     assert "severe_history_needs_baseline_review" in codes(result.restrictions)
 
 
+@pytest.mark.parametrize("days_elapsed,expired_ids", [(45, {1, 2}), (49, {1, 2, 3})])
+def test_stable_lower_baseline_does_not_clear_expired_severe_coverage(days_elapsed, expired_ids):
+    history = severe_events()
+    initial = assess(*history).slots[0].severe
+    assert initial.status is SevereStatus.UNRESOLVED
+    assert initial.unresolved[0].baseline_median == 16
+
+    as_of = AS_OF + timedelta(days=days_elapsed)
+    target = replace(UPCOMING, as_of=as_of, scheduled_date=as_of)
+    stable = tuple(
+        reps(session, -(days_elapsed - age), 8) for session, age in enumerate((40, 20, 0), 4)
+    )
+    result = assess(*history, *stable, context=target)
+    slot = result.slots[0]
+    assert slot.establishment.status is EstablishmentStatus.ESTABLISHED
+    assert slot.regression.status is Regression.NONE and slot.trend.status is Trend.STABLE
+    assert expired_ids.isdisjoint(
+        source.session_id
+        for trial in slot.regression.trials
+        for source in trial.single.baseline.executions
+    )
+    assert result.performance.slots[0].provisional_source is None
+    assert not slot.severe.unresolved and not slot.severe.resolved and not slot.severe.recovery.sets
+    assert "severe_history_outside_comparable_context" in codes(slot.severe.limitations)
+    assert slot.severe.status is SevereStatus.BASELINE_REVIEW
+    review = next(
+        entry
+        for entry in result.restrictions
+        if entry.code == "severe_history_needs_baseline_review"
+    )
+    assert review.scope is RestrictionScope.EXERCISE
+    assert {source.session_id for source in review.evidence.executions} == expired_ids
+    assert "unresolved_severe_regression" not in codes(result.restrictions)
+
+
+@pytest.mark.parametrize("old_count", [1, 3])
+def test_expired_flat_history_does_not_block_an_established_baseline(old_count):
+    history = tuple(reps(session, age, 8) for session, age in enumerate((16, 12, 8), 1))
+    as_of = AS_OF + timedelta(days=49)
+    target = replace(UPCOMING, as_of=as_of, scheduled_date=as_of)
+    stable = tuple(reps(session, -offset, 8) for session, offset in enumerate((9, 29, 49), 4))
+    result = assess(*history[-old_count:], *stable, context=target)
+    slot = result.slots[0]
+    assert slot.establishment.status is EstablishmentStatus.ESTABLISHED
+    assert slot.regression.status is Regression.NONE
+    assert slot.severe.status is SevereStatus.NOT_ESTABLISHED
+    assert "severe_history_needs_baseline_review" not in codes(result.restrictions)
+
+
+def test_current_baseline_outside_severe_envelope_is_not_held_by_expired_history():
+    as_of = AS_OF + timedelta(days=49)
+    target = replace(UPCOMING, as_of=as_of, scheduled_date=as_of)
+    stable = tuple(reps(session, -offset, 14) for session, offset in enumerate((9, 29, 49), 4))
+    result = assess(*severe_events(), *stable, context=target)
+    slot = result.slots[0]
+    assert slot.regression.status is Regression.NONE
+    assert slot.severe.status is SevereStatus.NOT_ESTABLISHED
+    assert not slot.severe.resolved and not slot.severe.recovery.sets
+    assert "severe_history_outside_comparable_context" in codes(slot.severe.limitations)
+    assert "severe_history_needs_baseline_review" not in codes(result.restrictions)
+
+
 def test_material_context_change_preserves_c21_limitation_without_claiming_recovery():
     target = replace(UPCOMING, prescription=replace(PRESCRIPTION, target_min=7))
     result = assess(*severe_events(), context=target)
