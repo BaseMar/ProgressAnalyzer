@@ -1,32 +1,27 @@
 """Ordinary one-step proposals backed by complete or independent set evidence."""
 
-from dataclasses import dataclass
-from datetime import date
 from fractions import Fraction
 from itertools import chain, pairwise
 
+from metrics.vnext_load_confirmation import complete_load_confirmation
 from metrics.vnext_performance import measured_set_refs
 from metrics.vnext_proposal_evidence import (
     combine_refs,
-    high_rir_witnesses,
-    recorded_rir,
-    required_measurements,
+    reduction_problem,
+    reduction_refs,
+    representable_setting,
+    setting_available,
 )
-from metrics.vnext_regression import source_of
 from models.progression_vnext.assessment import Regression
 from models.progression_vnext.context import LoadProgrammingIntent
 from models.progression_vnext.evidence import EvidenceRefs
-from models.progression_vnext.history import HistoryReason
-from models.progression_vnext.history_assessment import EstablishmentStatus
-from models.progression_vnext.performance import MeasuredSet, SlotDay
 from models.progression_vnext.proposal import ProposalLimit, ProposedChange, ProposedSet
 from models.progression_vnext.recommendation import Action, TargetStatus
 from models.set_load import SetLoad
 
 
 def external_setting_available(weight, equipment):
-    settings = equipment.available_weights_kg
-    return settings is None or any(Fraction(str(kg)) == Fraction(str(weight)) for kg in settings)
+    return setting_available(weight, equipment.available_weights_kg)
 
 
 def _step(weight, equipment, cap, direction):
@@ -46,105 +41,8 @@ def _step(weight, equipment, cap, direction):
         return None, "external_weight_change_cap_exceeded"
     if not external_setting_available(proposed, equipment):
         return None, "proposed_external_weight_unavailable"
-    try:
-        kg = float(proposed)
-    except OverflowError:
-        return None, "external_weight_step_unrepresentable"
-    if Fraction(str(kg)) != proposed:
-        return None, "external_weight_step_unrepresentable"
-    return kg, None
-
-
-@dataclass(frozen=True, slots=True)
-class _LoadDay:
-    performed_on: date
-    executions: tuple[tuple[MeasuredSet, ...], ...]
-
-    @property
-    def vector(self):
-        return tuple(item.loading.external_weight_kg for item in self.executions[-1])
-
-    def slot(self, number):
-        return SlotDay(self.performed_on, tuple(items[number - 1] for items in self.executions))
-
-    @property
-    def refs(self):
-        return measured_set_refs(chain.from_iterable(self.executions))
-
-
-def _check_day(day, prescription):
-    if day.barriers:
-        return None, day.barriers[0].code, day.barriers[0].evidence
-    executions = []
-    for execution in day.executions:
-        required = required_measurements(execution, prescription.set_count)
-        if not required:
-            return None, "load_requires_complete_execution", execution.refs
-        if any(item.loading.load_type != "external" for item in required):
-            return None, "convention_setting_change_deferred", measured_set_refs(required)
-        if any(
-            item.quantity < prescription.target_max
-            or item.assessment.rir_delta is None
-            or item.assessment.rir_delta < 0
-            for item in required
-        ):
-            return None, "load_requires_ceiling_and_reserve", measured_set_refs(required)
-        executions.append(required)
-    current = _LoadDay(day.history.performed_on, tuple(executions))
-    if any(
-        tuple(item.loading.external_weight_kg for item in items) != current.vector
-        for items in current.executions
-    ):
-        return None, "working_load_vector_changed", current.refs
-    return current, None, current.refs
-
-
-def _load_window(days, prescription, policy):
-    selected = []
-    count = 0
-    stop = None
-    for day in reversed(days):
-        count += len(day.executions)
-        if count > policy.history.max_executions:
-            break
-        current, code, evidence = _check_day(day, prescription)
-        if current is None or (selected and current.vector != selected[-1].vector):
-            stop = ProposalLimit(
-                Action.INCREASE_WEIGHT, code or "working_load_vector_changed", evidence
-            )
-            break
-        selected.append(current)
-        if HistoryReason.CONSECUTIVE_GAP in day.history.boundaries:
-            stop = ProposalLimit(Action.INCREASE_WEIGHT, "consecutive_gap", day.refs)
-            break
-    return tuple(reversed(selected)), stop
-
-
-def _confirm_load(window, prescription, policy):
-    first = len(window) - policy.load.confirmations
-    verified = {}
-    for number in range(1, prescription.set_count + 1):
-        days = tuple(day.slot(number) for day in window)
-        witnesses = []
-        for index in range(first, len(days)):
-            observations = days[index].observations
-            if any(
-                recorded_rir(item) > policy.repetitions.high_rir_threshold for item in observations
-            ):
-                # The full-window gate already checked ceiling, reserve and matching loads.
-                sources = high_rir_witnesses(days[:index], lambda item: True, policy.repetitions)
-                if not sources:
-                    return {}, ProposalLimit(
-                        Action.INCREASE_WEIGHT,
-                        "high_rir_load_corroboration_missing",
-                        measured_set_refs(
-                            chain.from_iterable(day.observations for day in days[: index + 1])
-                        ),
-                        number,
-                    )
-                witnesses.extend(sources)
-        verified[number] = combine_refs(measured_set_refs(witnesses))
-    return verified, None
+    kg = representable_setting(proposed)
+    return (kg, None) if kg is not None else (None, "external_weight_step_unrepresentable")
 
 
 def _target(number, weight, context, reason, refs):
@@ -162,18 +60,13 @@ def _target(number, weight, context, reason, refs):
 def external_increase(history, blocked_slots):
     selection = history.performance.history
     context, policy = selection.context, selection.policy
-    window, stop = _load_window(history.performance.measured_days, context.prescription, policy)
-    refs = combine_refs(*(day.refs for day in window))
-    if len(window) < policy.load.confirmations:
-        limit = ProposalLimit(Action.INCREASE_WEIGHT, "load_confirmation_dates_insufficient", refs)
-        return None, EvidenceRefs(), (limit, stop) if stop is not None else (limit,)
-    witnesses, limitation = _confirm_load(window, context.prescription, policy)
-    if limitation is not None:
-        return None, EvidenceRefs(), (limitation,)
-
-    confirming = window[-policy.load.confirmations :]
+    confirming, witnesses, limits = complete_load_confirmation(
+        history.performance, "external", Action.INCREASE_WEIGHT
+    )
+    if not confirming:
+        return None, EvidenceRefs(), limits
     refs = combine_refs(*(day.refs for day in confirming))
-    vector = confirming[-1].vector
+    vector = tuple(setting[1] for setting in confirming[-1].vector)
     if len(set(vector)) == 1:
         action, reason = Action.INCREASE_WEIGHT, "complete_external_load_confirmation"
         candidates = tuple(range(1, len(vector) + 1))
@@ -221,26 +114,6 @@ def external_increase(history, blocked_slots):
     return change, refs, tuple(limits)
 
 
-def _reduction_baseline(slot, policy):
-    attained = {
-        source_of(item)
-        for day in slot.window
-        for item in day.observations
-        if item.minimum_attained is True
-    }
-    return (
-        slot.establishment.status is EstablishmentStatus.ESTABLISHED
-        and all(
-            trial.persistent
-            and len(trial.shared) == policy.regression.persistent_confirmations
-            and all(not item.severe for item in trial.shared)
-            and attained.intersection(trial.shared[0].baseline.sets)
-            for trial in slot.regression.trials
-        )
-        and bool(slot.regression.trials)
-    )
-
-
 def external_reduction(history):
     selection = history.performance.history
     context, policy = selection.context, selection.policy
@@ -250,24 +123,25 @@ def external_reduction(history):
     for slot, measured in zip(history.slots, history.performance.slots, strict=True):
         if slot.regression.status is not Regression.PERSISTENT:
             continue
-        refs = combine_refs(
-            *(trial.shared[0].baseline for trial in slot.regression.trials if trial.shared),
-            slot.regression.minimum_failure_evidence,
-        )
         latest = measured.latest
-        if latest is None or latest.setting is None or latest.loading.load_type != "external":
+        if (
+            latest is not None
+            and latest.loading is not None
+            and latest.loading.load_type != "external"
+        ):
+            continue
+        refs = reduction_refs(slot)
+        if latest is None or latest.setting is None:
             code = "convention_setting_change_deferred"
-        elif slot.regression.repeated_minimum_failures is not True:
-            code = "repeated_minimum_failure_not_confirmed"
-        elif not _reduction_baseline(slot, policy):
-            code = "external_reduction_baseline_not_established"
         else:
-            weight, code = _step(
-                latest.loading.external_weight_kg,
-                context.equipment,
-                policy.load.max_relative_reduction,
-                -1,
-            )
+            code = reduction_problem(slot, policy, "external_reduction_baseline_not_established")
+            if code is None:
+                weight, code = _step(
+                    latest.loading.external_weight_kg,
+                    context.equipment,
+                    policy.load.max_relative_reduction,
+                    -1,
+                )
         if code is not None:
             limits.append(ProposalLimit(action, code, refs, slot.working_slot))
             continue

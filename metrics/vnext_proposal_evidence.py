@@ -1,9 +1,12 @@
 """Shared evidence mechanics for ordinary progression proposals."""
 
+from fractions import Fraction
 from itertools import chain
 
 from metrics.vnext_performance import measured_set_refs, slot_comparison_problem
+from metrics.vnext_regression import source_of
 from models.progression_vnext.evidence import EvidenceRefs, ExecutionCompleteness
+from models.progression_vnext.history_assessment import EstablishmentStatus
 
 
 def window_refs(window):
@@ -46,3 +49,46 @@ def high_rir_witnesses(earlier_days, supports, policy):
             if len(selected) == policy.high_rir_corroborating_executions:
                 return tuple(chain.from_iterable(item.observations for item in reversed(selected)))
     return ()
+
+
+def setting_available(value, settings):
+    return settings is None or any(Fraction(str(kg)) == Fraction(str(value)) for kg in settings)
+
+
+def representable_setting(value):
+    try:
+        kg = float(value)
+    except OverflowError:
+        return None
+    return kg if Fraction(str(kg)) == value else None
+
+
+def reduction_refs(slot):
+    return combine_refs(
+        *(trial.shared[0].baseline for trial in slot.regression.trials if trial.shared),
+        slot.regression.minimum_failure_evidence,
+    )
+
+
+def reduction_problem(slot, policy, baseline_reason):
+    if slot.regression.repeated_minimum_failures is not True:
+        return "repeated_minimum_failure_not_confirmed"
+    attained = {
+        source_of(item)
+        for day in slot.window
+        for item in day.observations
+        if item.minimum_attained is True
+    }
+    if (
+        slot.establishment.status is not EstablishmentStatus.ESTABLISHED
+        or not slot.regression.trials
+        or not all(
+            trial.persistent
+            and len(trial.shared) == policy.regression.persistent_confirmations
+            and all(not item.severe for item in trial.shared)
+            and attained.intersection(trial.shared[0].baseline.sets)
+            for trial in slot.regression.trials
+        )
+    ):
+        return baseline_reason
+    return None

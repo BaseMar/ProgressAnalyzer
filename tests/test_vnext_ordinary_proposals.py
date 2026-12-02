@@ -515,11 +515,11 @@ def test_mixed_load_equalization_respects_intent_order_anchor_and_equipment(
 @pytest.mark.parametrize(
     "second_load", [SetLoad("bodyweight", 5, 80), SetLoad("assisted_bodyweight", 0, 80, 20)]
 )
-def test_bodyweight_and_assistance_settings_are_deferred_but_ordinary_rep_path_remains(second_load):
+def test_unequal_bodyweight_and_assistance_settings_leave_ordinary_rep_path_available(second_load):
     load = SetLoad(second_load.load_type, 10, 80, second_load.assistance_kg)
     history = ceilings(loads=(load, second_load))
     result = propose(*history, equipment=MIXED)
-    assert result.change is None and "convention_setting_change_deferred" in codes(result)
+    assert result.change is None and "unequal_bodyweight_settings" in codes(result)
     same = propose(logged(1, loads=(load, second_load)))
     assert same.change.action is Action.INCREASE_REPS
     assert same.proposed_targets[0].loading == load
@@ -717,12 +717,18 @@ def test_multiple_failed_slots_are_reduced_only_where_their_own_step_is_supporte
 
 
 @pytest.mark.parametrize(
-    "loading", [SetLoad("bodyweight", 5, 80), SetLoad("assisted_bodyweight", 0, 80, 20)]
+    "loading,equipment,reason",
+    [
+        (SetLoad("bodyweight", 5, 80), EquipmentCapabilities(), "added_weight_step_missing"),
+        (SetLoad("assisted_bodyweight", 0, 80, 20), EQUIPMENT, "assistance_step_missing"),
+    ],
 )
-def test_non_external_persistent_regression_keeps_its_setting_for_later_phase(loading):
-    result = propose(*reducing(weights=(loading, 60)))
+def test_non_external_persistent_regression_keeps_its_setting_without_applicable_step(
+    loading, equipment, reason
+):
+    result = propose(*reducing(weights=(loading, 60)), equipment=equipment)
     assert result.change is None
-    assert "convention_setting_change_deferred" in codes(result, 1)
+    assert reason in codes(result, 1)
     assert "confirmed_regression_no_increase" in codes(result)
     assert result.proposed_targets[0].loading == loading
 

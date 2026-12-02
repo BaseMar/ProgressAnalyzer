@@ -482,6 +482,42 @@ The full SQLite-only suite passed 1,261 tests with 56 PostgreSQL-only skips.
 With disposable PostgreSQL 17.12 and psycopg2, the full suite passed 1,317
 tests with zero skips. All 10 frozen semantic baseline tests passed unchanged.
 
+### Phase 4.7 weighted-bodyweight and assistance changes
+
+The existing [ordinary proposal entry point](../metrics/vnext_ordinary_proposals.py)
+selects the branch from the verified recorded convention and applies its
+existing phase and restriction gates. The
+[complete load confirmation helper](../metrics/vnext_load_confirmation.py)
+serves both external and body-dependent settings. The
+[bodyweight proposal module](../metrics/vnext_bodyweight_load.py) supplies
+the setting arithmetic and uses the same affected-slot regression checks
+as external reductions. The deployed service remains separate.
+
+| Approved rules | Proposal implementation |
+| --- | --- |
+| C06, C15–C16 and C25 | Increases require two consecutive independent dates of actual complete ceiling-qualified executions with adequate reserve, one applicable convention and matching settings. The shared helper compares the full mass spread per slot at its latest recorded mass. When explicit RIR exceeds 5, earlier corroborating executions must pass the same ceiling, setting, reserve and mass checks. All accepted same-day source records remain in the evidence. |
+| 3.8 and C17 | One verified added-weight step increases weighted bodyweight. One separately verified assistance step decreases assistance for assisted progression or increases it for a qualifying reduction. Availability lists are checked when supplied. Exact arithmetic applies the inclusive cap to nominal load at the recorded reference mass. |
+| C18 and C21–C22 | Unsupported unweighted-to-weighted and zero-assistance transitions require manual confirmation. Unequal bodyweight settings and mixed conventions do not qualify for automatic increases or equalization. Weight and assistance reductions still qualify per slot under the persistent-regression rules. If both reduction actions qualify in one exercise, the proposal reports manual review because the policy supplies no priority for choosing between them. |
+| C23 | Optional [conditional loading evidence](../models/progression_vnext/proposal.py) carries the actual reference source and original loading, exact nominal loads and relative change. The proposed setting leaves body mass unset. The evidence lets Phase 4.10 apply the Medium confidence ceiling without treating reference mass as a future observation. |
+
+Missing capability or mass leaves the associated setting-change path
+unavailable. Reliable independent repetition evidence remains usable.
+Phase 4.8 owns timed progression. Phase 4.9 owns deload targets and return
+handling. Phase 4.10 owns final decision resolution and confidence.
+
+The Phase 4.6 baseline workflow passed on
+`335aa79b0c0e0b6f6368fb583c58eb0d8f978274`. Both Python jobs passed
+1,317 tests, and Docker Compose acceptance passed.
+[GitHub Actions run 46874609049](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/46874609049)
+
+Phase 4.7 validation used Python 3.12.2 and a clean committed-code export
+with the eight scoped source and test files overlaid. All 85 added cases
+and 104 Phase 4.6 proposal cases passed. The focused suite passed 710 tests
+with 22 PostgreSQL-only skips. The full SQLite-only suite passed 1,346 tests
+with 56 PostgreSQL-only skips. With disposable PostgreSQL 17.12 and
+psycopg2, the full suite passed 1,402 tests with zero skips. All 10 frozen
+semantic baseline tests passed unchanged.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -491,7 +527,7 @@ tests with zero skips. All 10 frozen semantic baseline tests passed unchanged.
 | 4.4 · Set-level performance analyzer | 4.2–4.3; approved C04, C06–C09, C15–C16 and C25 set rules. | Implemented internally in `metrics/vnext_performance.py`, `metrics/vnext_set_measurement.py` and `models/progression_vnext/performance.py`. Shares existing purpose and load semantics and leaves deployed analytics untouched. | Validated measurement state, reserve and minimum boundaries, timed work, nominal-load components and mass spread, per-slot continuity and provisional identity. Phase 4.5 receives measured groups and independent comparison windows. |
 | 4.5 · Regression and plateau analyzer | 4.4; approved C08–C13, C19 and C21 regression, plateau and timed evidence rules. | Implemented internally through `metrics/vnext_history_assessment.py`, with exact comparisons, baseline establishment, severe history and designated plateau windows. | Capacity 2/4/25%, timed 5 s/10% and 10 s/25%, frozen median, repeated start failure, median/span thresholds and independent-set flags. Phase 4.6 receives evidence and scoped restrictions for its proposal rules. |
 | 4.6 · Rep and external-load progression | 4.4–4.5; approved C06–C12, C14–C17 and C21–C25 progression rules. | Implemented internally through `metrics/vnext_ordinary_proposals.py` with independent repetition and complete external-load evidence, equipment steps, equalization and qualified reduction. | One versus three and one versus two histories, high-RIR corroboration, reserve ranking, interruptions, 10% boundaries, affected-set resets and phase handoffs. Later phases receive immutable proposals without deployed routing changes. |
-| 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Use `models/set_load.py` and recommendation-specific comparison and setting arithmetic. Scope to semantically valid settings and explicitly available added/assistance steps. | Full-window tolerance, matching actual settings, unknowns, nominal limit, both directions of assistance and reduction, zero/variant gate, no equalization. Exit with conditional outputs grounded in reference load. |
+| 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Implemented internally in `metrics/vnext_bodyweight_load.py` with shared complete confirmation and one ordinary proposal output. | Full-window mass tolerance, both assistance directions, verified equipment steps, nominal limits and variant boundaries. Conditional evidence is available for later confidence assignment. |
 | 4.8 · Timed exercise engine | 4.4–4.5; equipment contracts from 4.6–4.7 and approved C19. | Pure duration decisions with shared restrictions and load checks. No rep RIR or seconds-to-load conversion. | Three-observation qualifier, one set, floor/20%/five seconds/remaining ceiling, median ranking, below-floor targets, time-load limits, timed regression/plateau. Exit when all timed evidence and units are independent of rep-only rules. |
 | 4.9 · Deload and return engine | 4.3–4.5; unit/load contracts from 4.7–4.8 and approved C05, C20 and C21. | Reuse `metrics/training_block.py` and historical source context. Separate phase-specific target builder, source age and restrictions, first ordinary baseline. Do not schedule deloads or add its manual editor. | Confirmed source cycle, moved/retained deload, omissions and incompatible inputs, feasible 30–40% steps/integers, high ordinary RIR, severe in both branches and fresh return. Exit when deload never seeds ordinary history. |
 | 4.10 · Decision resolver and evidence | 4.2–4.9; approved C22–C24 restriction, confidence and preview rules. | Pure resolver and formatter contract. One primary action with individually attributable decisions and secondary signals. Keep exercise and set restrictions distinct. | Pairwise priority collisions, missing RIR vs independent sets, severe vs reduction/deload, plateau vs progression, confidence floor, reason/evidence stability. Exit when the approved order is enforceable and every output has an evidenced explanation. |

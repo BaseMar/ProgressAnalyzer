@@ -1,12 +1,17 @@
-"""Pure Phase 4.6 proposals for ordinary repetitions and external loads."""
+"""Pure ordinary repetition and setting proposals."""
 
+from metrics.vnext_bodyweight_load import (
+    BODYWEIGHT_CONVENTIONS,
+    bodyweight_increase,
+    bodyweight_reductions,
+)
 from metrics.vnext_external_load import (
     external_increase,
     external_reduction,
     external_setting_available,
 )
 from metrics.vnext_performance import measured_set_refs
-from metrics.vnext_proposal_evidence import required_measurements
+from metrics.vnext_proposal_evidence import combine_refs, required_measurements
 from metrics.vnext_repetition import repetition_candidate
 from models.progression_vnext.context import MeasurementUnit, ScheduledPhase
 from models.progression_vnext.evidence import EvidenceClass, EvidenceRefs
@@ -17,6 +22,7 @@ from models.progression_vnext.proposal import (
     OrdinaryProposals,
     ProposalLimit,
     ProposalScope,
+    ProposedChange,
     ProposedSet,
     SlotProposal,
 )
@@ -129,6 +135,51 @@ def _slot_baseline(slot, measured, context):
     ), None
 
 
+def _reductions(analysis):
+    external, limits = external_reduction(analysis)
+    changes, bodyweight_limits = bodyweight_reductions(analysis)
+    if external is not None:
+        changes = (external, *changes)
+    limits = (*limits, *bodyweight_limits)
+    if len(changes) <= 1:
+        return (changes[0] if changes else None), limits
+    refs = combine_refs(*(change.evidence for change in changes))
+    if len({change.action for change in changes}) != 1:
+        # No approved preference between these independent setting changes.
+        return None, (
+            *limits,
+            ProposalLimit(None, "mixed_reduction_actions_require_manual_review", refs),
+        )
+    targets = tuple(
+        sorted(
+            (target for change in changes for target in change.targets),
+            key=lambda target: target.working_slot,
+        )
+    )
+    return ProposedChange(
+        Action.REDUCE_WEIGHT, "persistent_weight_regression", targets, refs
+    ), limits
+
+
+def _setting_increase(analysis, blocked_slots):
+    measured = tuple(
+        slot.latest
+        for slot in analysis.performance.slots
+        if slot.latest is not None and slot.latest.loading is not None
+    )
+    modes = {item.loading.load_type for item in measured}
+    if len(modes) > 1:
+        return (
+            None,
+            EvidenceRefs(),
+            (ProposalLimit(None, "mixed_load_conventions", measured_set_refs(measured)),),
+        )
+    convention = next(iter(modes), "external")
+    if convention in BODYWEIGHT_CONVENTIONS:
+        return bodyweight_increase(analysis, convention, blocked_slots)
+    return external_increase(analysis, blocked_slots)
+
+
 def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals:
     """Offer one mutually exclusive ordinary change and independently supported baselines."""
     performance = analysis.performance
@@ -163,7 +214,7 @@ def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals
             analysis, scope, slots, None, limits=(*limits, ProposalLimit(None, scope.value))
         )
 
-    change, reduction_limits = external_reduction(analysis)
+    change, reduction_limits = _reductions(analysis)
     limits.extend(reduction_limits)
     if change is not None or any(entry.code in _INCREASE_ONLY for entry in analysis.restrictions):
         return OrdinaryProposals(analysis, scope, slots, change, limits=tuple(limits))
@@ -173,7 +224,7 @@ def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals
         for slot in analysis.slots
         if any(item.code in _LOCAL_INCREASE for item in slot.restrictions)
     )
-    change, confirmation, load_limits = external_increase(analysis, blocked_slots)
+    change, confirmation, load_limits = _setting_increase(analysis, blocked_slots)
     limits.extend(load_limits)
     if change is not None:
         return OrdinaryProposals(
