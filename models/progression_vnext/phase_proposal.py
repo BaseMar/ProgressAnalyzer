@@ -11,6 +11,7 @@ from models.progression_vnext.history import ReturnBoundary
 from models.progression_vnext.history_assessment import HistoryAnalysis
 from models.progression_vnext.performance import MeasuredExecution
 from models.progression_vnext.proposal import ProposalLimit, ProposedSet
+from models.progression_vnext.recommendation import ReductionDimension as ReductionDimension
 from models.progression_vnext.recommendation import ReserveBand
 
 
@@ -18,12 +19,6 @@ class PhaseProposalKind(StrEnum):
     NONE = "none"
     DELOAD = "deload"
     RETURN = "return"
-
-
-class ReductionDimension(StrEnum):
-    WEIGHT = "weight"
-    REPS = "reps"
-    TIME = "time"
 
 
 @dataclass(frozen=True, slots=True)

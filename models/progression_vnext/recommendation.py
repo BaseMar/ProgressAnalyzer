@@ -2,12 +2,15 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from fractions import Fraction
 
-from models.progression import SetGoal
+from models.progression import SetGoal, TrainingBlockPhase
 from models.progression_vnext._validation import instance, integer, items, number, text
 from models.progression_vnext.assessment import Restriction
-from models.progression_vnext.context import MeasurementUnit, UpcomingContext
-from models.progression_vnext.evidence import EvidenceRefs
+from models.progression_vnext.context import HistoricalContext, MeasurementUnit, UpcomingContext
+from models.progression_vnext.evidence import EvidenceRefs, ExecutionSource
+from models.progression_vnext.history import ReturnBoundary
+from models.progression_vnext.history_assessment import BaselineDrop, TrendComparison
 from models.progression_vnext.policy import VNextPolicy
 
 
@@ -38,6 +41,74 @@ class Confidence(StrEnum):
     LOW = "low"
 
 
+class ReductionDimension(StrEnum):
+    WEIGHT = "weight"
+    REPS = "reps"
+    TIME = "time"
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionEvidence:
+    """Keep distinct evidence roles available to later formatters."""
+
+    complete_load: EvidenceRefs = EvidenceRefs()
+    corroboration: EvidenceRefs = EvidenceRefs()
+    timed_ranking: tuple[TrendComparison, ...] = ()
+    regression: tuple[BaselineDrop, ...] = ()
+    minimum_failures: EvidenceRefs = EvidenceRefs()
+    plateau: EvidenceRefs = EvidenceRefs()
+    provisional_source: EvidenceRefs = EvidenceRefs()
+
+    def __post_init__(self):
+        for field in (
+            "complete_load",
+            "corroboration",
+            "minimum_failures",
+            "plateau",
+            "provisional_source",
+        ):
+            instance(getattr(self, field), EvidenceRefs, field)
+        items(self.timed_ranking, TrendComparison, "timed ranking comparisons")
+        items(self.regression, BaselineDrop, "regression comparisons")
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseEvidence:
+    phase: TrainingBlockPhase | None
+    boundary: ReturnBoundary | None
+    source: ExecutionSource | None
+    source_context: HistoricalContext | None
+    source_cycle: TrainingBlockPhase | None
+    fresh_baseline: EvidenceRefs
+    reserve_source: str | None = None
+    source_age_days: int | None = None
+    source_continuation_gap_days: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewSlot:
+    number: int
+    load_type: str | None = None
+
+    def __post_init__(self):
+        integer(self.number, "preview working slot")
+        if self.load_type not in (None, "external", "bodyweight", "assisted_bodyweight"):
+            raise ValueError("Invalid preview load convention")
+
+
+@dataclass(frozen=True, slots=True)
+class ManualPreviewScope:
+    fingerprint: str
+    slots: tuple[PreviewSlot, ...]
+
+    def __post_init__(self):
+        text(self.fingerprint, "manual preview fingerprint")
+        items(self.slots, PreviewSlot, "eligible preview slots")
+        numbers = tuple(slot.number for slot in self.slots)
+        if not numbers or numbers != tuple(sorted(set(numbers))):
+            raise ValueError("Preview slots must be distinct and ordered")
+
+
 @dataclass(frozen=True, slots=True)
 class ReserveBand:
     minimum: int
@@ -56,6 +127,7 @@ class Decision:
     explanation: str
     confidence: Confidence
     evidence: EvidenceRefs = EvidenceRefs()
+    details: DecisionEvidence = DecisionEvidence()
 
     def __post_init__(self):
         instance(self.action, Action, "decision action")
@@ -63,6 +135,7 @@ class Decision:
         text(self.explanation, "decision explanation")
         instance(self.confidence, Confidence, "decision confidence")
         instance(self.evidence, EvidenceRefs, "decision evidence")
+        instance(self.details, DecisionEvidence, "supporting decision evidence")
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +159,8 @@ class SetTarget:
     goal: SetGoal | None = None
     reserve: ReserveBand | None = None
     reference_body_mass_kg: float | None = None
+    reduction_dimension: ReductionDimension | None = None
+    relative_reduction: Fraction | None = None
 
     def __post_init__(self):
         integer(self.slot, "target slot")
@@ -102,6 +177,15 @@ class SetTarget:
                 )
         if self.goal is not None:
             self._validate_goal()
+        if self.reduction_dimension is not None or self.relative_reduction is not None:
+            instance(self.reduction_dimension, ReductionDimension, "deload reduction dimension")
+            instance(self.relative_reduction, Fraction, "exact deload reduction")
+            if (
+                self.goal is None
+                or self.decision.action is not Action.DELOAD
+                or not 0 < self.relative_reduction < 1
+            ):
+                raise ValueError("A reduction must describe a supported deload target")
         if (
             self.goal is None
             or self.goal.weight is None
@@ -152,6 +236,8 @@ class ExerciseDecision:
     restrictions: tuple[Restriction, ...] = ()
     notices: tuple[Notice, ...] = ()
     policy: VNextPolicy = VNextPolicy()
+    phase_evidence: PhaseEvidence | None = None
+    manual_preview: ManualPreviewScope | None = None
 
     def __post_init__(self):
         instance(self.context, UpcomingContext, "recommendation context")
@@ -160,6 +246,10 @@ class ExerciseDecision:
         items(self.targets, SetTarget, "required set targets")
         items(self.restrictions, Restriction, "recommendation restrictions")
         items(self.notices, Notice, "secondary notices")
+        if self.phase_evidence is not None:
+            instance(self.phase_evidence, PhaseEvidence, "phase decision evidence")
+        if self.manual_preview is not None:
+            instance(self.manual_preview, ManualPreviewScope, "manual preview scope")
         prescription = self.context.prescription
         if len(self.targets) != prescription.set_count or any(
             target.slot != slot for slot, target in enumerate(self.targets, 1)

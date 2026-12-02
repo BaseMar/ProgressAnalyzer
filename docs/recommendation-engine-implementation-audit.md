@@ -613,6 +613,68 @@ PostgreSQL 17.12 and psycopg2, the full suite passed 1,575 tests with zero
 skips. The revision-date fixture was then made independent of the wall clock,
 and its focused SQLite suite passed.
 
+### Phase 4.10 internal decision resolution
+
+[The resolver](../metrics/vnext_decision.py) accepts `HistoryAnalysis` and an
+optional provenance-bearing deload reserve override. It consumes the existing
+ordinary and phase builders and returns one [immutable exercise decision](../models/progression_vnext/recommendation.py)
+with one ordered entry for every required slot. Numeric targets carry exact
+quantities, the original load convention, applicable reserve and source
+references. These are internal results. Next Workout, Copy Workout and
+Training Insights still use the deployed service.
+
+| Approved rules | Resolver behavior |
+| --- | --- |
+| 3.11, C21–C22 | Check identity, attribution, unit and proposal consistency first. Resolve phase and baseline under the severe-history restriction. Within ordinary training, qualified persistent-regression reductions come before increases. Unqualified persistent or temporary regression and exercise plateau restrict increases. Supported setting changes precede repetition or duration changes. Preserve compatible maintenance and independent slots, including an eligible slot beside a slot-local plateau. |
+| 3.7 and C14 | [Adaptation](../metrics/vnext_adaptation.py) uses the latest attributable occurrence and its saved prescription. Cap supported quantities for a lower range. Higher ranges and increased reserve require demonstrated support. Preserve corresponding slots and leave newly required or unsupported slots unresolved. Correspondence after a material order change requires verified lineage or position. Administrative changes alone preserve direct history. |
+| 3.10, C20–C21 | Complete deload carries the phase reserve band, per-set reduction dimension and exact fraction, source cycle and freshness. Unavailable deload carries no ordinary target or manual-start authorization. First ordinary return carries provisional baseline targets and no performed confirmation. |
+| 3.12 and C23 | High target confidence requires reliable, sufficient evidence for the rule. One-record reserve attempts, material inference or reserve uncertainty, and conditional reference-mass changes are Medium where supported. Adapted, provisional, manual and unavailable targets are Low. Overall target confidence equals the weakest slot. Decision confidence can be High for a well-supported review or restriction. |
+| 3.7 and C24 | [Partial preview](../metrics/vnext_manual_preview.py) exposes eligible unresolved ordinary slots when another target is supported. It preserves those other targets, validates exercise, unit, quantity and equipment, and scopes selection to the current decision and evidence content. A correction under the same record ID invalidates a stale preview. |
+
+[The explanation vocabulary](../metrics/vnext_decision_text.py) preserves
+proposal reason codes and adds resolver-specific ones for critical conflicts,
+context changes and target availability. `insufficient_data` covers missing
+or unverifiable baseline evidence. `establish_baseline` covers omitted or stale
+ordinary evidence, supported adaptations and a first return. `manual_review`
+covers critical conflicts, severe history, unsupported settings and unresolved
+adaptations. `maintain` requires independently supported targets.
+
+Evidence roles remain separate. Common-load confirmation and high-RIR
+corroboration keep their own sources. Timed decisions keep the qualifying
+dates and the designated ranking medians. Regression carries the shared
+baseline and recorded minimum failures. Phase metadata identifies the original
+cycle and source, and provisional targets retain their recorded source.
+Advisory findings remain separate notices with their own evidence.
+
+A preview merge takes the freshly resolved exercise decision, its scope and
+the explicit selections. The scope fingerprint has a deterministic encoding
+of dates, raw scalar values, context, restrictions and source contents.
+Selections remain Manual / Low and are used only in the preview. The
+deployed complete manual-start workflow retains its existing persistence.
+
+Phase 4.11 must build the verified scheduled context and equipment inputs,
+adapt the internal result for both public service routes, and switch the
+public rules version with the routing change. It must preserve per-slot
+availability, evidence and reserve in Next Workout, Copy Workout and Training
+Insights. Refresh the decision after relevant edits before merging an in-memory
+preview, and preserve the existing complete manual-start and TXT workflows.
+Phase 4.12 must review and approve semantic differences against the frozen
+baseline and validate cache freshness, read-only behavior, SQLite/PostgreSQL
+parity, both supported Python versions, Ruff and Docker Compose before release.
+
+The Phase 4.9 workflow passed on
+`adfd79ca4840fa44ee420c8953c0333f0508ff76`. Both Python jobs passed
+1,575 tests with zero skips, and Docker Compose acceptance passed.
+[GitHub Actions run 46949706043](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/46949706043)
+
+Phase 4.10 validation used Python 3.12.2 and a clean committed-code export
+with the scoped source and tests overlaid. All 87 new resolver cases and
+the 10 frozen semantic baseline cases passed. The focused vNext and legacy
+suite passed 1,010 tests with 24 PostgreSQL-only skips. The full SQLite-only
+suite passed 1,604 tests with 58 PostgreSQL-only skips. With disposable
+PostgreSQL 17.12 and psycopg2, the full suite passed 1,662 tests with zero
+skips. Ruff, formatting, documentation links and diff checks passed.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -625,7 +687,7 @@ and its focused SQLite suite passed.
 | 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Implemented internally in `metrics/vnext_bodyweight_load.py` with shared complete confirmation and one ordinary proposal output. | Full-window mass tolerance, both assistance directions, verified equipment steps, nominal limits and variant boundaries. Conditional evidence is available for later confidence assignment. |
 | 4.8 · Timed exercise engine | 4.4–4.5; equipment contracts from 4.6–4.7 and approved C19. | Implemented internally in `metrics/vnext_timed.py` and the shared ordinary proposal entry point. Duration and common-load confirmations use their own seconds-based prerequisites. | Three-date qualification, bounded one-slot increments, median ranking and provisional targets, common-setting limits, and regression reductions. Phase 4.9 receives the existing phase deferrals and Phase 4.10 receives timed proposal evidence. |
 | 4.9 · Deload and return engine | 4.3–4.5; unit/load contracts from 4.7–4.8 and approved C05, C20 and C21. | Implemented internally in `metrics/vnext_cycle.py` and `metrics/vnext_phase_proposals.py`. Uses saved block context, exact source evidence and the existing safety assessment. | Verified cycle and source, feasible 30–40% settings or quantities, reserve limits, restriction priority and fresh ordinary confirmations. Phase 4.10 receives immutable phase proposals and evidence. |
-| 4.10 · Decision resolver and evidence | 4.2–4.9; approved C22–C24 restriction, confidence and preview rules. | Pure resolver and formatter contract. One primary action with individually attributable decisions and secondary signals. Keep exercise and set restrictions distinct. | Pairwise priority collisions, missing RIR vs independent sets, severe vs reduction/deload, plateau vs progression, confidence floor, reason/evidence stability. Exit when the approved order is enforceable and every output has an evidenced explanation. |
+| 4.10 · Decision resolver and evidence | 4.2–4.9; approved C22–C24 restriction, confidence and preview rules. | Implemented internally in `metrics/vnext_decision.py`, with C14 adaptation, evidence-driven text and C24 preview helpers. | Priority collisions, independent slots, phase and context limits, confidence, deterministic evidence and preview invalidation. Phase 4.11 receives complete immutable exercise decisions. |
 | 4.11 · Engine integration | 4.10 and approved C24 preview-only workflow. Use the approved in-memory capabilities and existing schema/configuration formats. | `services/recommendations.py`, prepared/direct/ordinary adapters, starting-load integration, shared UI, note and insights. Introduce the new rules version at the single approved switch. Build adapters for callers and preserve repository boundaries. | Same inputs from both service routes, cache commits/rollbacks, manual scope, read-only database fingerprints, Streamlit rendering and TXT round trips. Exit with end-to-end parity and no regression of the Phase 2 guards. |
 | 4.12 · Semantic validation and release gate | Integrated 4.11 and owner-approved SD01–SD09 categories. Actual differences still require review. | Synthetic baseline tooling, invariant and integration suites, maintained docs. Compare and classify every diff before any approved reference update. Release and any migration require separate approval. | Complete SQLite/PostgreSQL suites for supported Python versions, Ruff/format, Docker Compose, persistence parity, reproducibility and query/performance measurements. Exit only with reviewed acceptance evidence and explicit release scope. |
 
