@@ -376,12 +376,11 @@ Structural completeness remains available on the original evidence. Analytical
 completeness describes usable required-slot measurements in the latest day.
 Neither establishes progression.
 
-Phase 4.5 can consume the grouped comparison windows and original references
-for direct, fixed-setting assessments. The measured date groups also expose
-minimum-failure and attainment signals on either side of a setting change for
-the separate baseline-establishment rule. The analyzer leaves trend, regression
-and plateau unassessed. Missing attribution remains unresolved, and
-proposal-specific high-RIR verification belongs to the later progression rule.
+Phase 4.5 consumes these grouped comparison windows and original references
+for direct, fixed-setting assessments. The measured date groups expose
+minimum-failure and attainment signals on either side of a setting change.
+Missing attribution remains unresolved, and proposal-specific high-RIR
+verification belongs to the later progression rule.
 
 Validation on Python 3.12.2 used a clean committed-code export with the five
 scoped source and test files overlaid. All 88 new cases passed. The focused
@@ -391,6 +390,57 @@ The full SQLite-only suite passed 1,081 tests with 56 PostgreSQL-only skips.
 With isolated PostgreSQL 17.12 and psycopg2, the full suite passed 1,137 tests
 with zero skips. All 10 frozen semantic baseline tests passed unchanged.
 
+### Phase 4.5 regression, trend and plateau
+
+[`analyze_set_history`](../metrics/vnext_history_assessment.py) consumes an
+immutable `PerformanceAnalysis` and returns
+[`HistoryAnalysis`](../models/progression_vnext/history_assessment.py).
+It keeps the original measured evidence, adds findings and restrictions per
+required slot, and aggregates exercise-wide restrictions. It runs without
+database access and has no call path from the deployed engine.
+
+| Approved rules | Internal evidence contract |
+| --- | --- |
+| C02, C10–C11 and 3.5 | [Regression](../metrics/vnext_regression.py) compares the latest observation with the exact median of all eligible predecessors. Persistence uses one frozen median from the two or three observations before the recent declines. Both declines are checked for severity. Each comparison exposes its baseline, observed value, absolute and relative drops, and original source IDs. A zero baseline yields no relative drop. |
+| C09 and C12 | The two recent minimum-failure signals are separate from regression. [Establishment](../metrics/vnext_regression_lifecycle.py) can confirm two qualifying consecutive failures without an established baseline, and it recognizes performed minimum attainment. Cross-setting continuity requires a caller-confirmed transition between actual recorded sets. Stored manual defaults and changed weights alone cannot establish intent. |
+| C08, C13 and C22 | [Trend and plateau](../metrics/vnext_trend.py) expose earlier and later quantity, reserve and capacity medians. Conflicting repetition and reserve signals need the approved two-date corroboration. Short repetition histories report a direction only when the observed changes agree. Plateau uses the latest four dates over at least 14 days or the latest five over at least 21 days. Reliable ceiling-only slots stay out of exercise aggregation. |
+| 3.9 and C19 | Timed evidence uses durations without repetition reserve. Regression requires both 5 seconds and 10%, and severity requires both 10 seconds and 25%. A two-second median increase meets the timed plateau improvement threshold. The duration windows remain available for Phase 4.8. |
+| C15–C16, C21 and C25 | The lifecycle reuses the bounded Phase 4.4 window selector at each in-age ordinary endpoint. A later reference median, a setting change, or a deload cannot erase a severe finding. Same-setting recovery requires recorded attainment and clearance against the frozen baseline within the applicable comparison limits. Recovery at a changed setting requires evidence of the deliberate transition and genuine attainment at a compatible new baseline. |
+
+Same-day groups preserve every performed observation. A single observation
+from each date is considered in each comparison variant, and the categorical
+finding is confirmed only when the admissible variants agree. Disagreements
+stay visible. Tied or unknown chronology cannot establish a definite latest
+observation. Opposing repetition and reserve changes in the later
+observations remain visible even if they cancel in the group medians.
+
+Confirmed regression restricts automatic difficulty increases for the exercise.
+An unresolved severe finding adds the broader automatic-target restriction
+for ordinary training, deload preparation and return. Persistent set plateau
+restricts the affected slot. Persistent exercise plateau requires sufficient
+evidence across all required slots with remaining potential. Possible
+plateau remains informational. Independent findings keep their own source
+references even when a broader restriction applies.
+
+The current data has no provenance for deliberate historical setting changes.
+The internal transition input accepts only source pairs and is empty by
+default. Expired and incompatible context can produce a baseline-review
+limitation, but cannot supply new regression evidence or prove recovery.
+Where a current compatible baseline is available, the coverage limitation
+remains visible alongside the current finding. Phase 4.6 can consume
+the updated `SetAssessment`, comparison trials, and scoped restrictions.
+The separate failure evidence supplies one prerequisite for later reduction
+decisions. Changes to targets, loads, volume or schedules belong to later phases.
+
+Validation on Python 3.12.2 used a clean committed-code export with the seven
+scoped source and test files overlaid. All 71 new cases passed. The focused
+suite passed 492 tests with 22 PostgreSQL-only skips. The full SQLite-only suite
+passed 1,152 tests with 56 PostgreSQL-only skips. With disposable PostgreSQL
+17.12 and psycopg2, the full suite passed 1,208 tests with zero skips. All 10
+frozen semantic baseline tests passed unchanged. An earlier concurrent run
+hit an existing Streamlit test's three-second timeout. The case passed in
+isolation and on the subsequent full runs.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -398,7 +448,7 @@ with zero skips. All 10 frozen semantic baseline tests passed unchanged.
 | 4.2 · Policy and domain models | Approved Phase 4.1 specification, including C23 confidence mapping and C17 in-memory capability boundaries. | `models/progression.py` or adjacent internal types. Validated versioned policy, immutable observations, prescriptions, capability inputs, source references, individual decisions and target status. Scope is types and validation. | Validate default and boundary settings, freeze object semantics, exercise positional/public compatibility. Exit when later pure rules share one contract and the deployed engine remains the default. |
 | 4.3 · History selection engine | 4.2 contracts; approved C01–C05, C14–C16 and C25 evidence rules. | Implemented internally in `db/vnext_history.py`, `metrics/vnext_history.py` and `metrics/vnext_history_sets.py`. Uses the existing Session Provenance and read-cache infrastructure. | 5/56/21 boundaries, order across SQLite/PostgreSQL, duplicate/tied/missing times, alternate/retained matches, gaps, future data, relevant vs unrelated omissions. Phase 4.4 can consume the immutable results without changing public routing. |
 | 4.4 · Set-level performance analyzer | 4.2–4.3; approved C04, C06–C09, C15–C16 and C25 set rules. | Implemented internally in `metrics/vnext_performance.py`, `metrics/vnext_set_measurement.py` and `models/progression_vnext/performance.py`. Shares existing purpose and load semantics and leaves deployed analytics untouched. | Validated measurement state, reserve and minimum boundaries, timed work, nominal-load components and mass spread, per-slot continuity and provisional identity. Phase 4.5 receives measured groups and independent comparison windows. |
-| 4.5 · Regression and plateau analyzer | 4.4; approved C08–C13, C19 and C21 regression, plateau and timed evidence rules. | Pure historical comparison modules. Baseline and evidence IDs, qualified temporary/persistent/severe or unknown regression, possible/persistent plateau and separate ceiling. No target changes or phase schedules. | Capacity 2/4/25%, timed 5 s/10% and 10 s/25%, frozen median, repeated start failure, median/span thresholds and independent-set flags. Exit when severity, trend restrictions and evidence are deterministic. |
+| 4.5 · Regression and plateau analyzer | 4.4; approved C08–C13, C19 and C21 regression, plateau and timed evidence rules. | Implemented internally through `metrics/vnext_history_assessment.py`, with exact comparisons, baseline establishment, severe history and designated plateau windows. | Capacity 2/4/25%, timed 5 s/10% and 10 s/25%, frozen median, repeated start failure, median/span thresholds and independent-set flags. Phase 4.6 receives evidence and scoped restrictions for its proposal rules. |
 | 4.6 · Rep and external-load progression | 4.4–4.5; approved C07, C09, C14, C15 and C17 progression rules. | Pure proposals adjacent to `metrics/progression_rules.py`. Additional-reserve and exact-reserve pathways, controlled below-minimum path, complete load confirmations and one-setting equalization/reduction. No mixed-intent inference, e1RM setting or active routing. | One versus three and one versus two histories, reserve ranking/tie, failure interruption, 10% boundaries, affected-set reset and intentional/ascending patterns. Exit with one allowed change and evidenced reasons. |
 | 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Use `models/set_load.py` and recommendation-specific comparison and setting arithmetic. Scope to semantically valid settings and explicitly available added/assistance steps. | Full-window tolerance, matching actual settings, unknowns, nominal limit, both directions of assistance and reduction, zero/variant gate, no equalization. Exit with conditional outputs grounded in reference load. |
 | 4.8 · Timed exercise engine | 4.4–4.5; equipment contracts from 4.6–4.7 and approved C19. | Pure duration decisions with shared restrictions and load checks. No rep RIR or seconds-to-load conversion. | Three-observation qualifier, one set, floor/20%/five seconds/remaining ceiling, median ranking, below-floor targets, time-load limits, timed regression/plateau. Exit when all timed evidence and units are independent of rep-only rules. |

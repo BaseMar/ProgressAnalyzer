@@ -40,7 +40,8 @@ _CONTEXT_BARRIERS = frozenset(
 )
 
 
-def _set_refs(measurements):
+def measured_set_refs(measurements):
+    """Keep distinct execution IDs and the original set sources in input order."""
     sources = tuple(item.assessment.evidence.observation.source for item in measurements)
     return EvidenceRefs(tuple(dict.fromkeys(source.execution for source in sources)), sources)
 
@@ -89,7 +90,8 @@ def _analyze_days(history):
         )
 
 
-def _comparison_problem(item):
+def slot_comparison_problem(item):
+    """Name the measurement or attribution issue that stops a direct comparison."""
     if item.quantity_state is not MeasurementState.VALID:
         return f"quantity_{item.quantity_state}"
     if item.reserve_state in (MeasurementState.MISSING, MeasurementState.INVALID):
@@ -112,11 +114,12 @@ def _observed_slot_problem(execution, slot):
             else "working_slot_unresolved"
         )
         return _set_limit(code, slot, execution.refs)
-    code = _comparison_problem(current)
-    return _set_limit(code, slot, _set_refs((current,))) if code is not None else None
+    code = slot_comparison_problem(current)
+    return _set_limit(code, slot, measured_set_refs((current,))) if code is not None else None
 
 
-def _settings_problem(reference, measurements, policy):
+def slot_settings_problem(reference, measurements, policy):
+    """Validate actual settings and the full body-mass spread for one slot."""
     if any(item.setting != reference.setting for item in measurements):
         return "load_setting_changed"
     if reference.loading.load_type != "external" and not fits_body_mass_window(
@@ -126,7 +129,8 @@ def _settings_problem(reference, measurements, policy):
     return None
 
 
-def _window(days, slot, policy):
+def slot_comparison_window(days, slot, policy):
+    """Apply the same bounded continuity rules to current and historical endpoints."""
     selected = []
     observations = ()
     stop = None
@@ -149,9 +153,9 @@ def _window(days, slot, policy):
             break
         current = tuple(execution.slot(slot) for execution in day.executions)
         proposed = (*current, *observations)
-        code = _settings_problem(proposed[-1], proposed, policy)
+        code = slot_settings_problem(proposed[-1], proposed, policy)
         if code is not None:
-            stop = _set_limit(code, slot, _set_refs(proposed))
+            stop = _set_limit(code, slot, measured_set_refs(proposed))
             break
         selected.append(SlotDay(day.history.performed_on, current))
         observations = proposed
@@ -174,15 +178,15 @@ def _provisional_source(days, slot, policy):
             if current is None:
                 if slot not in execution.observation.evidence.missing_slots:
                     return None
-            elif _comparison_problem(current) is not None:
+            elif slot_comparison_problem(current) is not None:
                 return None
             else:
                 observed.append(current)
         if observed:
             source = observed[-1]
-            if _settings_problem(source, tuple(observed), policy) is not None:
+            if slot_settings_problem(source, tuple(observed), policy) is not None:
                 return None
-            restriction = _set_limit("provisional_source_only", slot, _set_refs((source,)))
+            restriction = _set_limit("provisional_source_only", slot, measured_set_refs((source,)))
             return replace(
                 source,
                 quantity_history_required=None,
@@ -211,13 +215,13 @@ def _high_rir_sources(latest, window, policy):
             for item in day.observations
         )
     )
-    refs = _set_refs(chain.from_iterable(day.observations for day in earlier))
+    refs = measured_set_refs(chain.from_iterable(day.observations for day in earlier))
     return refs, len(earlier) >= policy.repetitions.high_rir_corroborating_executions
 
 
 def _assess_slot(history, days, latest, slot):
     current = latest.slot(slot) if latest is not None else None
-    window, stop = _window(days, slot, history.policy)
+    window, stop = slot_comparison_window(days, slot, history.policy)
     corroboration, potential = _high_rir_sources(current, window, history.policy)
     provisional = None
     if (
@@ -247,7 +251,7 @@ def _assess_slot(history, days, latest, slot):
     if current is not None:
         assessment = replace(
             current.assessment,
-            window=_set_refs(chain.from_iterable(day.observations for day in window)),
+            window=measured_set_refs(chain.from_iterable(day.observations for day in window)),
         )
         current = replace(current, assessment=assessment)
     return SlotPerformance(
@@ -272,7 +276,7 @@ def _completeness(day, count):
                 checks.append(problem)
                 continue
             item = execution.slot(slot)
-            refs = _set_refs((item,))
+            refs = measured_set_refs((item,))
             if item.nominal_load_kg <= 0:
                 checks.append(_set_limit("nonpositive_nominal_load", slot, refs))
             for restriction in item.assessment.restrictions:
