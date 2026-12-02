@@ -1,7 +1,7 @@
 """Shared evidence mechanics for ordinary progression proposals."""
 
 from fractions import Fraction
-from itertools import chain
+from itertools import chain, pairwise
 
 from metrics.vnext_performance import measured_set_refs, slot_comparison_problem
 from metrics.vnext_regression import source_of
@@ -11,6 +11,15 @@ from models.progression_vnext.history_assessment import EstablishmentStatus
 
 def window_refs(window):
     return measured_set_refs(chain.from_iterable(day.observations for day in window))
+
+
+def non_decreasing_quantities(days):
+    """Require the sequence to hold for every genuine observation on each date."""
+    return all(
+        max(item.quantity for item in older.observations)
+        <= min(item.quantity for item in newer.observations)
+        for older, newer in pairwise(days)
+    )
 
 
 def combine_refs(*refs):

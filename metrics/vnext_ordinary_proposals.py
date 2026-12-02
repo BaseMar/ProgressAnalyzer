@@ -1,4 +1,4 @@
-"""Pure ordinary repetition and setting proposals."""
+"""Pure ordinary quantity and setting proposals."""
 
 from metrics.vnext_bodyweight_load import (
     BODYWEIGHT_CONVENTIONS,
@@ -13,6 +13,7 @@ from metrics.vnext_external_load import (
 from metrics.vnext_performance import measured_set_refs
 from metrics.vnext_proposal_evidence import combine_refs, required_measurements
 from metrics.vnext_repetition import repetition_candidate
+from metrics.vnext_timed import rank_timed_candidates, timed_candidate
 from models.progression_vnext.context import MeasurementUnit, ScheduledPhase
 from models.progression_vnext.evidence import EvidenceClass, EvidenceRefs
 from models.progression_vnext.history import HistoryReason
@@ -68,8 +69,6 @@ def _scope(analysis):
         return ProposalScope.DELOAD_DEFERRED
     if context.phase is ScheduledPhase.NOT_STARTED:
         return ProposalScope.PHASE_DEFERRED
-    if context.prescription.unit is MeasurementUnit.SECONDS:
-        return ProposalScope.TIMED_DEFERRED
     if _return_requires_baseline(performance):
         return ProposalScope.RETURN_DEFERRED
     restrictions = {item.code for item in analysis.restrictions}
@@ -115,7 +114,7 @@ def _slot_baseline(slot, measured, context):
         reason = "prior_compatible_missing_slot_source"
     elif item.quantity < prescription.target_min:
         reason = "recorded_below_minimum"
-    elif item.assessment.rir_delta is None:
+    elif prescription.unit is MeasurementUnit.REPS and item.assessment.rir_delta is None:
         reason = "recorded_target_reserve_unresolved"
     else:
         status = TargetStatus.ESTABLISHED
@@ -184,6 +183,8 @@ def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals
     """Offer one mutually exclusive ordinary change and independently supported baselines."""
     performance = analysis.performance
     context = performance.history.context
+    timed = context.prescription.unit is MeasurementUnit.SECONDS
+    quantity_action = Action.INCREASE_TIME if timed else Action.INCREASE_REPS
     scope = _scope(analysis)
     limits = [
         ProposalLimit(None, entry.code, entry.evidence, entry.working_slot)
@@ -194,7 +195,7 @@ def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals
     for slot, measured in sources:
         limits.extend(
             ProposalLimit(
-                Action.INCREASE_REPS if entry.code == "persistent_set_plateau" else None,
+                quantity_action if entry.code == "persistent_set_plateau" else None,
                 entry.code,
                 entry.evidence,
                 slot.working_slot,
@@ -235,11 +236,31 @@ def propose_ordinary_progression(analysis: HistoryAnalysis) -> OrdinaryProposals
     for (slot, measured), proposed in zip(sources, slots, strict=True):
         if proposed.baseline is None or slot.working_slot in blocked_slots:
             continue
-        candidate, limitation = repetition_candidate(slot, measured, performance, proposed.baseline)
+        if timed:
+            candidate, limitation = timed_candidate(
+                slot, measured, context.prescription, performance.history.policy, proposed.baseline
+            )
+        else:
+            candidate, limitation = repetition_candidate(
+                slot, measured, performance, proposed.baseline
+            )
         if candidate is not None:
             candidates.append(candidate)
         if limitation is not None:
             limits.append(limitation)
+    if timed:
+        ranked, change, limitation = rank_timed_candidates(candidates)
+        if limitation is not None:
+            limits.append(limitation)
+        return OrdinaryProposals(
+            analysis,
+            scope,
+            slots,
+            change,
+            load_confirmation=confirmation,
+            limits=tuple(limits),
+            timed_candidates=ranked,
+        )
     candidates.sort(
         key=lambda item: (-item.reliable_additional_reserve, item.change.affected_slots)
     )

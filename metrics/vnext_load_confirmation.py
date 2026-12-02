@@ -11,6 +11,7 @@ from metrics.vnext_proposal_evidence import (
     recorded_rir,
     required_measurements,
 )
+from models.progression_vnext.context import MeasurementUnit
 from models.progression_vnext.evidence import EvidenceRefs
 from models.progression_vnext.history import HistoryReason
 from models.progression_vnext.performance import MeasuredSet, SlotDay
@@ -38,6 +39,7 @@ def _check_day(day, prescription, convention):
     if day.barriers:
         return None, day.barriers[0].code, day.barriers[0].evidence
     executions = []
+    timed = prescription.unit is MeasurementUnit.SECONDS
     for execution in day.executions:
         required = required_measurements(execution, prescription.set_count)
         if not required:
@@ -54,16 +56,20 @@ def _check_day(day, prescription, convention):
         refs = measured_set_refs(required)
         if any(item.loading.load_type != convention for item in required):
             return None, "working_load_convention_changed", refs
-        if any(
+        if timed:
+            if any(item.quantity < prescription.target_max for item in required):
+                return None, "timed_load_requires_ceiling", refs
+        elif any(
             item.quantity < prescription.target_max
             or item.assessment.rir_delta is None
             or item.assessment.rir_delta < 0
             for item in required
         ):
             return None, "load_requires_ceiling_and_reserve", refs
+        if (timed or convention != "external") and len({item.setting for item in required}) != 1:
+            code = "unequal_timed_working_loads" if timed else "unequal_bodyweight_settings"
+            return None, code, refs
         if convention != "external":
-            if len({item.setting for item in required}) != 1:
-                return None, "unequal_bodyweight_settings", refs
             if any(item.nominal_load_kg <= 0 for item in required):
                 return None, "current_nominal_load_nonpositive", refs
         executions.append(required)
@@ -144,6 +150,11 @@ def complete_load_confirmation(performance, convention, action):
         refs = combine_refs(*(day.refs for day in window))
         limit = ProposalLimit(action, "load_confirmation_dates_insufficient", refs)
         return (), {}, (limit, stop) if stop is not None else (limit,)
+    if context.prescription.unit is MeasurementUnit.SECONDS:
+        witnesses = {
+            number: EvidenceRefs() for number in range(1, context.prescription.set_count + 1)
+        }
+        return window[-policy.load.confirmations :], witnesses, ()
     witnesses, limitation = _confirm_load(window, context.prescription, policy, action)
     if limitation is not None:
         # A clipped mass window can explain why corroboration was unavailable.

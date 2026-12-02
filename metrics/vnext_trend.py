@@ -92,13 +92,18 @@ def _comparison(samples, timed, policy):
     )
 
 
-def assess_trend(window, unit, policy):
-    if len(window) < policy.history.trend_executions:
-        return TrendAnalysis(Trend.UNKNOWN)
-    comparisons = tuple(
+def compare_trend_window(window, unit, policy):
+    """Compare the designated groups of a window with at least three dates."""
+    return tuple(
         _comparison(samples, unit is MeasurementUnit.SECONDS, policy)
         for samples in comparisons_by_date(window)
     )
+
+
+def assess_trend(window, unit, policy):
+    if len(window) < policy.history.trend_executions:
+        return TrendAnalysis(Trend.UNKNOWN)
+    comparisons = compare_trend_window(window, unit, policy)
     trend = consensus((item.trend for item in comparisons), Trend.AMBIGUOUS)
     improvement = consensus(item.plateau_improvement for item in comparisons)
     return TrendAnalysis(trend, comparisons, improvement)

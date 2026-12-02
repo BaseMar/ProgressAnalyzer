@@ -518,6 +518,50 @@ with 56 PostgreSQL-only skips. With disposable PostgreSQL 17.12 and
 psycopg2, the full suite passed 1,402 tests with zero skips. All 10 frozen
 semantic baseline tests passed unchanged.
 
+### Phase 4.8 timed exercise proposals
+
+The [ordinary proposal entry point](../metrics/vnext_ordinary_proposals.py)
+accepts ordinary second-based prescriptions and sends eligible slots to
+the [timed proposal module](../metrics/vnext_timed.py). The shared restriction,
+maintenance, setting-change and reduction paths still return one
+[immutable proposal result](../models/progression_vnext/proposal.py). Timed
+targets carry no repetition RIR. The deployed service remains separate.
+
+| Approved rules | Proposal implementation |
+| --- | --- |
+| 3.1, 3.7, C02, C15–C16 and C25 | The duration path requires the latest three comparable independent dates in a slot's bounded window. Every observation must support a non-decreasing sequence across those dates. A weaker observation on the latest date can block an increase. Missing or invalid slots remain independently unresolved. |
+| 3.9 and C19 | One slot can add the smallest of five seconds, the exact floor of 20% of its recorded duration, and the remaining room to the ceiling. The ranking stores the designated first/last comparison at three dates or first-two/last-two medians at four or five dates, along with exact evidence and relative changes. The two-second plateau threshold is separate. |
+| C07 and C12 | A reliable 20-second result against a 30–60-second plan supports a provisional 20-second target. Three qualifying 20-second observations can support a provisional 24-second attempt once the other gates pass, including baseline establishment. Earlier compatible missing-slot evidence stays provisional and retains its original source. Above-ceiling results remain unchanged in history and are capped prospectively. |
+| 3.8–3.9 and C17–C19 | The [shared confirmation helper](../metrics/vnext_load_confirmation.py) requires two consecutive complete dates at the duration ceiling with matching common settings. One verified step changes external weight, added weight or assistance, and resets all required durations to the lower bound. The existing conditional loading evidence applies the nominal cap at each slot's recorded reference mass. Unequal settings, mixed conventions and automatic variant transitions remain unsupported. |
+| 3.5–3.6, 3.11 and C10–C13, C21–C22 | The existing historical analysis supplies timed regression and plateau findings. A qualified reduction needs non-severe persistence, repeated below-minimum failures, a reliable baseline and a supported easier step. It resets affected slots only. Severe review blocks automatic targets, confirmed regression blocks increases, and a local plateau leaves other slots eligible. Incompatible reduction actions defer to manual review. |
+
+Candidate rankings retain every admissible comparison. An earlier median of
+zero has an undefined relative change. If an undefined change or conflicting
+same-day comparisons leave competing candidates without a clear leader, the
+result retains the alternatives, evidence and a ranking limitation. The
+separate duration confirmation evidence identifies the records used for the
+attempt itself. Missing step capability leaves independently eligible
+duration attempts available.
+
+The two existing tests that crossed from a repetition history to a timed
+prescription now assert adaptation deferral for incompatible units. Their
+configured deload, not-started and unresolved return coverage remains in
+place. Phase 4.9 owns deload target generation and return handling. Phase 4.10
+owns the final decision, confidence and explanation.
+
+The Phase 4.7 workflow passed on
+`bd3ae664ee9c069b6ab1f80cafd6f2d5371e7321`. Both Python jobs passed
+1,402 tests with zero skips, and Docker Compose acceptance passed.
+[GitHub Actions run 46934458037](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/46934458037)
+
+Phase 4.8 validation used Python 3.12.2 and a clean committed-code export
+with the scoped source and test changes overlaid. All 86 new timed cases
+and all 10 frozen semantic baseline tests passed. The focused vNext and
+legacy regression suite passed 822 tests with 22 PostgreSQL-only skips.
+The full SQLite-only suite passed 1,432 tests with 56 PostgreSQL-only skips.
+With disposable PostgreSQL 17.12 and psycopg2, the full suite passed 1,488
+tests with zero skips.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -528,7 +572,7 @@ semantic baseline tests passed unchanged.
 | 4.5 · Regression and plateau analyzer | 4.4; approved C08–C13, C19 and C21 regression, plateau and timed evidence rules. | Implemented internally through `metrics/vnext_history_assessment.py`, with exact comparisons, baseline establishment, severe history and designated plateau windows. | Capacity 2/4/25%, timed 5 s/10% and 10 s/25%, frozen median, repeated start failure, median/span thresholds and independent-set flags. Phase 4.6 receives evidence and scoped restrictions for its proposal rules. |
 | 4.6 · Rep and external-load progression | 4.4–4.5; approved C06–C12, C14–C17 and C21–C25 progression rules. | Implemented internally through `metrics/vnext_ordinary_proposals.py` with independent repetition and complete external-load evidence, equipment steps, equalization and qualified reduction. | One versus three and one versus two histories, high-RIR corroboration, reserve ranking, interruptions, 10% boundaries, affected-set resets and phase handoffs. Later phases receive immutable proposals without deployed routing changes. |
 | 4.7 · Bodyweight and assisted progression | 4.4–4.6; approved C16–C18 and the in-memory capability contract. | Implemented internally in `metrics/vnext_bodyweight_load.py` with shared complete confirmation and one ordinary proposal output. | Full-window mass tolerance, both assistance directions, verified equipment steps, nominal limits and variant boundaries. Conditional evidence is available for later confidence assignment. |
-| 4.8 · Timed exercise engine | 4.4–4.5; equipment contracts from 4.6–4.7 and approved C19. | Pure duration decisions with shared restrictions and load checks. No rep RIR or seconds-to-load conversion. | Three-observation qualifier, one set, floor/20%/five seconds/remaining ceiling, median ranking, below-floor targets, time-load limits, timed regression/plateau. Exit when all timed evidence and units are independent of rep-only rules. |
+| 4.8 · Timed exercise engine | 4.4–4.5; equipment contracts from 4.6–4.7 and approved C19. | Implemented internally in `metrics/vnext_timed.py` and the shared ordinary proposal entry point. Duration and common-load confirmations use their own seconds-based prerequisites. | Three-date qualification, bounded one-slot increments, median ranking and provisional targets, common-setting limits, and regression reductions. Phase 4.9 receives the existing phase deferrals and Phase 4.10 receives timed proposal evidence. |
 | 4.9 · Deload and return engine | 4.3–4.5; unit/load contracts from 4.7–4.8 and approved C05, C20 and C21. | Reuse `metrics/training_block.py` and historical source context. Separate phase-specific target builder, source age and restrictions, first ordinary baseline. Do not schedule deloads or add its manual editor. | Confirmed source cycle, moved/retained deload, omissions and incompatible inputs, feasible 30–40% steps/integers, high ordinary RIR, severe in both branches and fresh return. Exit when deload never seeds ordinary history. |
 | 4.10 · Decision resolver and evidence | 4.2–4.9; approved C22–C24 restriction, confidence and preview rules. | Pure resolver and formatter contract. One primary action with individually attributable decisions and secondary signals. Keep exercise and set restrictions distinct. | Pairwise priority collisions, missing RIR vs independent sets, severe vs reduction/deload, plateau vs progression, confidence floor, reason/evidence stability. Exit when the approved order is enforceable and every output has an evidenced explanation. |
 | 4.11 · Engine integration | 4.10 and approved C24 preview-only workflow. Use the approved in-memory capabilities and existing schema/configuration formats. | `services/recommendations.py`, prepared/direct/ordinary adapters, starting-load integration, shared UI, note and insights. Introduce the new rules version at the single approved switch. Build adapters for callers and preserve repository boundaries. | Same inputs from both service routes, cache commits/rollbacks, manual scope, read-only database fingerprints, Streamlit rendering and TXT round trips. Exit with end-to-end parity and no regression of the Phase 2 guards. |

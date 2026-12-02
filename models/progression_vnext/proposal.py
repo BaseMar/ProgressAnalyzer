@@ -8,7 +8,7 @@ from fractions import Fraction
 from models.progression_vnext._validation import items
 from models.progression_vnext.context import UpcomingContext
 from models.progression_vnext.evidence import EvidenceRefs, SetSource
-from models.progression_vnext.history_assessment import HistoryAnalysis
+from models.progression_vnext.history_assessment import HistoryAnalysis, TrendComparison
 from models.progression_vnext.performance import MeasuredSet
 from models.progression_vnext.policy import VNextPolicy
 from models.progression_vnext.recommendation import Action, TargetStatus
@@ -109,6 +109,25 @@ class RepetitionCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class TimedCandidate:
+    change: ProposedChange
+    increment_seconds: int
+    comparisons: tuple[TrendComparison, ...]
+
+    def __post_init__(self):
+        items(self.comparisons, TrendComparison, "timed duration comparisons")
+
+    @property
+    def relative_improvements(self) -> tuple[Fraction | None, ...]:
+        return tuple(
+            (item.later.quantity - item.earlier.quantity) / item.earlier.quantity
+            if item.earlier.quantity > 0
+            else None
+            for item in self.comparisons
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class OrdinaryProposals:
     history: HistoryAnalysis
     scope: ProposalScope
@@ -117,11 +136,13 @@ class OrdinaryProposals:
     repetition_candidates: tuple[RepetitionCandidate, ...] = ()
     load_confirmation: EvidenceRefs = EvidenceRefs()
     limits: tuple[ProposalLimit, ...] = ()
+    timed_candidates: tuple[TimedCandidate, ...] = ()
 
     def __post_init__(self):
         items(self.slots, SlotProposal, "required working slots")
         items(self.repetition_candidates, RepetitionCandidate, "alternative repetition candidates")
         items(self.limits, ProposalLimit, "proposal restrictions")
+        items(self.timed_candidates, TimedCandidate, "alternative timed candidates")
 
     @property
     def context(self) -> UpcomingContext:

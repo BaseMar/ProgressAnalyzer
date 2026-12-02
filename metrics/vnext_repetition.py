@@ -1,11 +1,10 @@
 """Ordinary one-repetition attempts from independent recorded slot histories."""
 
-from itertools import pairwise
-
 from metrics.vnext_performance import measured_set_refs
 from metrics.vnext_proposal_evidence import (
     combine_refs,
     high_rir_witnesses,
+    non_decreasing_quantities,
     recorded_rir,
     window_refs,
 )
@@ -26,14 +25,6 @@ def _quantity_support(item, quantity, rir, additional):
     """Direct attainment or the same controlled one-rep attempt at verified reserve."""
     return (item.quantity >= quantity and recorded_rir(item) >= rir) or (
         item.quantity == quantity - 1 and recorded_rir(item) >= rir + additional
-    )
-
-
-def _non_decreasing(days):
-    return all(
-        max(item.quantity for item in older.observations)
-        <= min(item.quantity for item in newer.observations)
-        for older, newer in pairwise(days)
     )
 
 
@@ -104,7 +95,7 @@ def repetition_candidate(slot, measured, performance, baseline):
         if trend.status not in (Trend.STABLE, Trend.IMPROVING):
             return blocked("below_minimum_trend_not_supported", refs)
     elif reserve == 0 and (
-        not _non_decreasing(qualifying)
+        not non_decreasing_quantities(qualifying)
         or any(item.assessment.rir_delta < 0 for day in qualifying for item in day.observations)
     ):
         return blocked("target_reserve_sequence_not_supported", refs)

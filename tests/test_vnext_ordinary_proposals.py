@@ -665,8 +665,8 @@ def test_severe_history_baseline_review_cannot_authorize_increases_or_reductions
         (
             logged(1),
             replace(UPCOMING, prescription=Prescription(2, 20, 40, MeasurementUnit.SECONDS)),
-            ProposalScope.TIMED_DEFERRED,
-            "timed_deferred",
+            ProposalScope.ADAPTATION_DEFERRED,
+            "unit_changed",
         ),
     ],
 )

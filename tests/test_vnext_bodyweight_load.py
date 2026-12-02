@@ -507,13 +507,13 @@ def test_c21_expired_severe_review_suppresses_conditional_targets():
     assert result.change is None and quantities(result) == (None, None)
 
 
-def test_setting_changes_are_deferred_for_timed_deload_and_return():
+def test_setting_changes_are_deferred_for_changed_unit_deload_and_return():
     history = at_two_dates(body())
     deload = replace(UPCOMING, phase=ScheduledPhase.DELOAD)
     timed = replace(UPCOMING, prescription=Prescription(2, 20, 40, MeasurementUnit.SECONDS))
     for context, scope in (
         (deload, ProposalScope.DELOAD_DEFERRED),
-        (timed, ProposalScope.TIMED_DEFERRED),
+        (timed, ProposalScope.ADAPTATION_DEFERRED),
     ):
         result = offer(*history, context=context)
         assert result.scope is scope and result.change is None
