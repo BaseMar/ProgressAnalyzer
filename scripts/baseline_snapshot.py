@@ -11,7 +11,6 @@ from unittest.mock import patch
 from data_loader import load_data
 from db.plan_adherence import load_plan_performance
 from db.plan_schedule import load_scheduled_workouts
-from db.progression import load_workout_recommendations
 from db.training_plans import load_training_plan_versions
 from metrics.exercise_metrics import compute_exercise_metrics
 from metrics.measurement_timeline import measurement_timeline
@@ -29,6 +28,7 @@ from models.scheduled_workout import ScheduledWorkout
 from models.training_plan import PlannedExercise, ProgressionSettings
 from models.workout_set import WorkoutSet
 from scripts.baseline_fixture import AS_OF, FIXTURE_VERSION
+from scripts.legacy_recommendations import load_legacy_workout_recommendations
 
 
 def normalized(value):
@@ -139,7 +139,7 @@ def capture_snapshot(engine, plan, *, as_of=AS_OF):
     ]
     recommendations = {
         slot.name: recommendation_values(
-            load_workout_recommendations(
+            load_legacy_workout_recommendations(
                 engine, plan.plan_id, slot.day_id, slot.scheduled_date, as_of=as_of
             )
         )

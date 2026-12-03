@@ -11,12 +11,14 @@ from db.plan_adherence import actual_exercises, actual_sets, load_plan_performan
 from db.plan_schedule import assign_scheduled_session, load_scheduled_workouts
 from db.progression import load_workout_recommendations
 from db.set_classifications import classifications
+from db.set_loads import insert_set_load
 from db.training_plans import load_training_plan_version, save_training_plan
 from metrics.plan_adherence import compute_plan_adherence
 from metrics.plan_performance import compute_plan_performance
 from metrics.progression import recommend_workout
 from metrics.training_block import deload_adjusted_input, training_block_phase
 from models.progression import DeloadPolicy
+from models.set_load import SetLoad
 from models.training_plan import ProgressionSettings
 from test_plan_performance import data
 from test_plan_schedule import schedule_data as schedule_data
@@ -445,6 +447,8 @@ def test_readonly_service_uses_history_linked_before_initial_block_setup(schedul
             classifications.insert(),
             [{"set_id": 20 + number, "is_warmup": False} for number in (1, 2, 3)],
         )
+        for number in (1, 2, 3):
+            insert_set_load(connection, 20 + number, SetLoad("external", 60))
     assign_scheduled_session(engine, old_slot.day_id, logged, 2)
     configured = save_training_plan(
         engine,
@@ -457,9 +461,9 @@ def test_readonly_service_uses_history_linked_before_initial_block_setup(schedul
     )
     item = result.exercises[0]
     assert next_slot.version_id == configured.version_id
-    assert item.reason_code == "one_more_rep"
+    assert item.reason_code == "supported_recorded_maintenance"
     assert item.evidence_session_ids == (2,)
-    assert [(goal.weight, goal.minimum) for goal in item.goals] == [(60.0, 9), (60.0, 8), (60.0, 8)]
+    assert [(goal.weight, goal.minimum) for goal in item.goals] == [(60.0, 8)] * 3
     assert load_training_plan_version(engine, original.version_id).draft.progression is None
 
 
@@ -484,7 +488,7 @@ def test_readonly_service_uses_versioned_settings_and_cross_cycle_history(schedu
     with engine.begin() as connection:
         for sid, day, reps, weight, rir, count in (
             (2, last_normal, 10, 60.0, 2, 3),
-            (3, deload_day, 6, 52.5, 4, 2),
+            (3, deload_day + timedelta(days=1), 6, 52.5, 4, 2),
         ):
             connection.execute(
                 sessions.update().where(sessions.c.session_id == sid).values(session_date=day)
@@ -515,6 +519,8 @@ def test_readonly_service_uses_versioned_settings_and_cross_cycle_history(schedu
                     for number in range(1, count + 1)
                 ],
             )
+            for number in range(1, count + 1):
+                insert_set_load(connection, sid * 10 + number, SetLoad("external", weight))
     slots = load_scheduled_workouts(engine, plan.plan_id, last_normal, next_day)
     assign_scheduled_session(engine, slots[0].day_id, last_normal, 2)
     with engine.connect() as connection:
@@ -523,6 +529,7 @@ def test_readonly_service_uses_versioned_settings_and_cross_cycle_history(schedu
         engine, plan.plan_id, slots[1].day_id, deload_day, as_of=deload_day
     )
     assert lighter.block.phase == "deload"
+    assert lighter.exercises[0].action == "deload", lighter.exercises[0].reason_code
     assert lighter.exercises[0].goals[0].weight == 40.0
     assign_scheduled_session(engine, slots[1].day_id, deload_day, 3)
     # A normal revision must retain the anchor and support the preceding version's history.
@@ -534,7 +541,7 @@ def test_readonly_service_uses_versioned_settings_and_cross_cycle_history(schedu
         engine, plan.plan_id, next_slot.day_id, next_day, as_of=next_day
     )
     assert result.block.cycle == 2
-    assert result.exercises[0].reason_code == "resume_after_deload"
+    assert result.exercises[0].reason_code == "first_ordinary_baseline"
     assert result.exercises[0].goals[0].weight == 60.0
     assert load_training_plan_version(engine, plan.version_id).draft.progression == settings
     rows = compute_plan_performance(

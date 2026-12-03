@@ -195,40 +195,40 @@ onward. Choose another upcoming date to see all planned exercises and their targ
 Every exercise is visible directly, with its target and a short instruction.
 Important caveats, such as missing RIR or older history, remain visible.
 Identical sets share one line, for example **3 × 10 reps · 60 kg**. Different
-repetitions, loads or assistance appear in numbered rows. The common RIR target
-is shown once below the sets. Recorded source sessions are available in History.
+repetitions, loads, assistance or availability appear in numbered rows.
+Provisional and manual entries are labeled. The common RIR target is shown
+below the sets when supported. Recorded source sessions are available in History.
 Overview's numeric next action comes from that same preview.
 
 **Copy preview** uses a short note with empty **Time:**, **Result:** and **RIR:**
 lines. Fill in actual values after training, including **Assistance (kg):** when
 present. **Target:** shows the calculated recommendation or explains why it is
-unavailable. When an ordinary workout needs starting loads or lacks a target,
-**Plan:** shows the saved prescription separately. TXT import treats **Plan:**
-and **Target:** as reference text.
+unavailable. **Plan:** shows the ordinary prescription separately. TXT import
+treats **Plan:** and **Target:** as reference text. The copy control is unavailable
+when an exercise mixes load conventions that the format cannot represent.
 
-Recommendations use the latest exact-exercise history, including older plans
-and unlinked sessions. Changing the workout name or order preserves progression.
-Below-target RIR repeats the previous result with the planned reserve as the
-priority; failure at the minimum can still reduce the affected set's load.
-After deload, repeat the last ordinary loads and repetitions before increasing.
-Missing RIR or equipment increments retain known targets and block unsupported
-increases. Changed prescriptions preserve compatible results; new sets or
-incompatible repetition targets use the current range.
+Recommendations use recent records from the exact selected exercise with
+verified context and working-set attribution. A renamed workout can keep
+compatible history. A changed exercise order or prescription requires fresh
+verification. A supported first return uses the last compatible ordinary
+targets provisionally. Missing reserve or equipment information can block
+increases while independent supported targets remain visible.
 Starting-load selection is available for eligible exercises in ordinary training,
 including plans without a configured block. Detailed recorded references remain
 available in **Choose starting loads**. Complete manual choices are saved, and
 **Edit starting loads** reopens the form. Actual history takes priority over
-saved manual defaults. Deload has no starting-load editor. Without a comparable
-ordinary execution, its target is unavailable.
+saved defaults. For an eligible unresolved slot, **Apply to preview** keeps a
+manual choice in the current preview only. Corrections to the source records or
+changes to the selection can clear it. Deload has no ordinary setup editor.
 
-For a timed hold recorded below range, the target still uses the plan minimum.
-Keep the recorded load and choose a manageable duration based on your recorded
-performance. The plan minimum alone cannot establish readiness for a longer hold.
+A supported repetition or timed result below the plan minimum can remain a
+provisional target at its recorded quantity. A controlled increase requires
+the qualifying history in the recommendation policy.
 
 Selecting **Use a confirmed alternative** previews that exercise's own history.
 The selection does not edit the plan or confirm a future exercise replacement.
 For load equalization, failure corrections, deloads and bodyweight limits, use
-the [recommendation rules](progression-rules.md), which own the decision policy.
+the [approved vNext recommendation policy](progression-policy-vnext.md).
 
 ## Recording and importing workouts
 

@@ -8,6 +8,7 @@ import streamlit as st
 from db.starting_loads import starting_load_key
 from metrics.load_metrics import suggested_load_type
 from metrics.utils.recommendation_text import needs_starting_loads
+from metrics.vnext_manual_preview import apply_complete_start
 from models.progression import SetGoal
 
 
@@ -49,6 +50,10 @@ def reference_texts(records):
 
 
 def selected_start(item, goals, *, saved):
+    if item.decision is not None:
+        return replace(
+            item, decision=apply_complete_start(item.decision, tuple(goals), saved=saved)
+        )
     return replace(
         item,
         goals=tuple(goals),
@@ -58,7 +63,7 @@ def selected_start(item, goals, *, saved):
     )
 
 
-def choose_starting_loads(result, upcoming, names, references, manager):
+def choose_starting_loads(result, upcoming, names, references, manager, *, refresh=None):
     """Remember complete choices without treating them as logged performances."""
     manual = [item for item in result.exercises if needs_starting_loads(item, result.block)]
     if not manual:
@@ -110,12 +115,27 @@ def choose_starting_loads(result, upcoming, names, references, manager):
                 st.caption(line)
             if not records:
                 st.caption("No earlier record found for this exact exercise.")
-            load_type = suggested_load_type(name)
+            context_key = starting_load_key(upcoming, item, result.block)
+            scope = f"manual_start_{context_key}_{item.scheduled_date}"
+            if item.decision is None:
+                load_type = suggested_load_type(name)
+            else:
+                options = ("external", "bodyweight", "assisted_bodyweight")
+                load_type = st.selectbox(
+                    f"{name} · load convention",
+                    options,
+                    index=options.index(saved[0].load_type)
+                    if saved and all(g.load_type == saved[0].load_type for g in saved)
+                    else None,
+                    key=f"{scope}_convention",
+                    placeholder="Choose load convention",
+                    format_func=lambda value: value.replace("_", " ").capitalize(),
+                )
+                if load_type is None:
+                    continue
             is_bodyweight = load_type in ("bodyweight", "assisted_bodyweight")
             if is_bodyweight:
                 st.caption("Enter added weight or assistance, excluding body mass.")
-            context_key = starting_load_key(upcoming, item, result.block)
-            scope = f"manual_start_{context_key}_{item.scheduled_date}"
             # Refresh old widgets when another preview or browser tab saves a change.
             saved_values = tuple((goal.weight, goal.assistance_kg) for goal in saved)
             marker = f"{scope}_saved"
@@ -174,7 +194,21 @@ def choose_starting_loads(result, upcoming, names, references, manager):
             if complete:
                 if storage_ready:
                     if tuple(goals) != saved:
-                        manager.save_starting_loads(upcoming, item, result.block, tuple(goals))
+                        try:
+                            if refresh is not None and item.decision is not None:
+                                current = next(
+                                    exercise
+                                    for exercise in refresh().exercises
+                                    if exercise.plan_exercise_id == item.plan_exercise_id
+                                )
+                                if current.decision != item.decision:
+                                    raise ValueError(
+                                        "The recommendation changed. Review the current starting targets before saving."
+                                    )
+                            manager.save_starting_loads(upcoming, item, result.block, tuple(goals))
+                        except ValueError as exc:
+                            st.caption(str(exc))
+                            continue
                         st.session_state[marker] = tuple(
                             (goal.weight, goal.assistance_kg) for goal in goals
                         )

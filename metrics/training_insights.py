@@ -86,7 +86,7 @@ def _limitation(row):
     return None
 
 
-def _next_target(row, preview, *, as_of, end, settings_by_version):
+def _next_target(row, preview, data, *, as_of, end, settings_by_version):
     """Reuse a real preview only when it actually cites this observation."""
     if preview is None or (end is not None and end < as_of):
         return None
@@ -101,9 +101,13 @@ def _next_target(row, preview, *, as_of, end, settings_by_version):
         if (
             recommendation.action == "insufficient_data"
             or not recommendation.goals
-            or row["session_id"] not in recommendation.evidence_session_ids
             or recommendation.plan_exercise_id != target.plan_exercise_id
         ):
+            continue
+        if recommendation.decision is not None:
+            if not _cites_occurrence(recommendation.decision, row, data):
+                continue
+        elif row["session_id"] not in recommendation.evidence_session_ids:
             continue
         context = comparison_context(
             slot, position, target.exercise, recommendation.actual_exercise_id
@@ -111,6 +115,34 @@ def _next_target(row, preview, *, as_of, end, settings_by_version):
         if context == row["context"] and recommendation.scheduled_date == slot.scheduled_date:
             return recommendation
     return None
+
+
+def _cites_occurrence(decision, row, data):
+    session = row["session_id"]
+    position = row["plan_exercise_id"]
+    matched = {
+        item.plan_exercise_id: item.workout_exercise_id
+        for item in data.matches
+        if item.session_id == session
+    }
+    if position in matched:
+        occurrence = matched[position]
+    else:
+        candidates = tuple(
+            item.workout_exercise_id
+            for item in data.recorded
+            if item.session_id == session
+            and item.exercise_id == row["actual_exercise_id"]
+            and item.workout_exercise_id not in matched.values()
+        )
+        if len(candidates) != 1:
+            return False
+        occurrence = candidates[0]
+    return any(
+        pair.session_id == session and pair.occurrence_id == occurrence
+        for detail in (decision.primary, *(target.decision for target in decision.targets))
+        for pair in detail.evidence.executions
+    )
 
 
 def compute_training_insights(
@@ -186,7 +218,7 @@ def compute_training_insights(
         )
         if lower_reserve:
             recommendation = _next_target(
-                current, preview, as_of=as_of, end=end, settings_by_version=settings
+                current, preview, data, as_of=as_of, end=end, settings_by_version=settings
             )
             next_target = (
                 f"{recommendation.scheduled_date:%d %b}: {goal_summary(recommendation)}"
@@ -288,7 +320,7 @@ def compute_training_insights(
                 "less_output": "lower",
             }.get(code, "unassessed")
         recommendation = _next_target(
-            current, preview, as_of=as_of, end=end, settings_by_version=settings
+            current, preview, data, as_of=as_of, end=end, settings_by_version=settings
         )
         next_target = (
             f"{recommendation.scheduled_date:%d %b}: {goal_summary(recommendation)}"

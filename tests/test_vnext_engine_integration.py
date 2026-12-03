@@ -1,0 +1,654 @@
+from dataclasses import replace
+from datetime import time, timedelta
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import select
+from streamlit.testing.v1 import AppTest
+
+from data_manager import DataManager
+from db.plan_adherence import load_plan_performance, save_exercise_match
+from db.plan_schedule import assign_scheduled_session, unassign_scheduled_session
+from db.read_cache import read_scope
+from db.set_classifications import classifications
+from db.set_loads import insert_set_load
+from db.starting_loads import load_starting_loads, save_starting_loads, starting_loads
+from db.training_plans import load_plan_creation_time, save_training_plan
+from metrics.training_insights import compute_training_insights
+from metrics.utils.recommendation_text import needs_starting_loads
+from metrics.vnext_manual_preview import ManualTargetSelection, apply_manual_preview
+from metrics.workout_template import workout_template, workout_template_limitation
+from models.progression import (
+    LEGACY_RULES_VERSION,
+    RULES_VERSION,
+    DeloadPolicy,
+    ProgressionPolicy,
+    SetGoal,
+)
+from models.progression_vnext.context import MeasurementUnit
+from models.progression_vnext.policy import VNextPolicy
+from models.progression_vnext.recommendation import Confidence, TargetStatus
+from models.set_load import SetLoad
+from models.training_insights import WorkoutPreview
+from models.training_plan import ProgressionSettings
+from scripts.baseline_fixture import create_fixture
+from scripts.benchmark_project import database_fingerprint
+from scripts.compare_recommendations import (
+    benchmark,
+    compare_recommendations,
+    compare_synthetic_fixture,
+)
+from scripts.legacy_recommendations import load_legacy_workout_recommendations
+from services.recommendations import (
+    load_normal_workout_recommendations,
+    load_workout_recommendations,
+    prepare_plan_context,
+    recommend_prepared_workout,
+)
+from test_vnext_history_adapter import BASE, START, plan, setup, slot
+from test_vnext_history_adapter import PRESS as SOURCE_PRESS
+from test_vnext_history_adapter import fresh_engine as fresh_engine
+
+PRESS = replace(SOURCE_PRESS, weight_increment=2.5)
+
+
+@pytest.fixture
+def engine(fresh_engine):
+    setup(fresh_engine)
+    return fresh_engine
+
+
+def on(week):
+    return START + timedelta(weeks=week)
+
+
+def store_execution(
+    engine, version, session, date, rows, *, actual=11, scheduled=None, start=time(9)
+):
+    exercise_id = session * 10 + 1
+    with engine.begin() as conn:
+        conn.execute(
+            BASE["workout_sessions"]
+            .insert()
+            .values(session_id=session, session_date=date, start_time=start)
+        )
+        conn.execute(
+            BASE["workout_exercises"]
+            .insert()
+            .values(
+                workout_exercise_id=exercise_id,
+                session_id=session,
+                exercise_id=actual,
+            )
+        )
+        for ordinal, (quantity, load, rir) in enumerate(rows, 1):
+            set_id = session * 100 + ordinal
+            timed = rir == "timed"
+            conn.execute(
+                BASE["workout_sets"]
+                .insert()
+                .values(
+                    set_id=set_id,
+                    workout_exercise_id=exercise_id,
+                    set_number=ordinal,
+                    repetitions=0 if timed else quantity,
+                    duration_seconds=quantity if timed else None,
+                    weight=load.external_weight_kg if load is not None else 0,
+                    rir=None if timed else rir,
+                )
+            )
+            conn.execute(classifications.insert().values(set_id=set_id, is_warmup=False))
+            if load is not None:
+                insert_set_load(conn, set_id, load)
+    if version is not None:
+        assignment = scheduled or date
+        assign_scheduled_session(
+            engine, slot(engine, version, assignment).day_id, assignment, session
+        )
+    return exercise_id
+
+
+def rows(first=10, second=None, *, load=SetLoad("external", 60), rir=2):
+    return ((first, load, rir), (first if second is None else second, load, rir))
+
+
+def prepared(engine, version, date, *, as_of=None):
+    context = prepare_plan_context(engine, version.plan_id, date, date, as_of=as_of or date)
+    return context.prepare_workout(slot(engine, version, date).day_id, date)
+
+
+def direct(engine, version, date, *, as_of=None, **options):
+    return load_workout_recommendations(
+        engine,
+        version.plan_id,
+        slot(engine, version, date).day_id,
+        date,
+        as_of=as_of or date,
+        **options,
+    )
+
+
+def revise(engine, version, date, *exercises):
+    with patch("db.training_plans.date") as clock:
+        clock.today.return_value = date
+        return save_training_plan(
+            engine,
+            replace(
+                version.draft,
+                effective_from=date,
+                days=(replace(version.draft.days[0], exercises=exercises),),
+            ),
+            plan_id=version.plan_id,
+        )
+
+
+@pytest.mark.parametrize("confirmations", [1, 2])
+def test_authoritative_service_context_versions_and_distinct_confirmation_dates(
+    engine, confirmations
+):
+    original = plan(engine, PRESS)
+    for session in range(1, confirmations + 1):
+        store_execution(engine, original, session, on(session - 1), rows(12))
+    changed = revise(engine, original, on(2), PRESS)
+    selected = prepared(engine, changed, on(2))
+    active = direct(engine, changed, on(2))
+    assert active == recommend_prepared_workout(engine, selected)
+    assert active.exercises == load_normal_workout_recommendations(
+        engine,
+        changed.plan_id,
+        selected.upcoming.slot.day_id,
+        on(2),
+        as_of=on(2),
+    )
+    (item,) = active.exercises
+    assert active.rules_version == item.rules_version == RULES_VERSION
+    assert item.decision.context.position.version_id == changed.version_id
+    identity = load_plan_creation_time(engine, changed.plan_id)
+    assert identity == selected.plan_created_at == item.decision.context.position.plan_created_at
+    assert identity != changed.created_at
+    assert item.decision.context.position.preceding_exercise_ids == ()
+    assert item.action == ("increase_weight" if confirmations == 2 else "maintain")
+    assert [goal.weight for goal in item.goals] == [62.5 if confirmations == 2 else 60] * 2
+    if confirmations == 2:
+        assert [ref.set_id for ref in item.decision.primary.details.complete_load.sets] == [
+            101,
+            102,
+            201,
+            202,
+        ]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("reserve", "increase_reps"),
+        ("weighted", "increase_weight"),
+        ("assisted", "maintain"),
+        ("time", "increase_time"),
+        ("persistent", "reduce_weight"),
+        ("severe", "manual_review"),
+        ("local_plateau", "increase_reps"),
+        ("exercise_plateau", "maintain"),
+    ],
+)
+def test_supported_vnext_actions_and_evidence_through_database_service(engine, scenario, expected):
+    timing = scenario == "time"
+    exercise = (
+        replace(PRESS, target_min=30, target_max=60, target_unit="seconds", target_rir=None)
+        if timing
+        else PRESS
+    )
+    version = plan(engine, exercise)
+    load = {
+        "weighted": SetLoad("bodyweight", 5, 80),
+        "assisted": SetLoad("assisted_bodyweight", 0, 80, 20),
+    }.get(scenario, SetLoad("external", 60))
+    samples = {
+        "reserve": [(10, 11, 3)],
+        "weighted": [(12, 12, 2)] * 2,
+        "assisted": [(12, 12, 2)] * 2,
+        "time": [(40, 60, "timed")] * 3,
+        "persistent": [(10, 10, 2), (10, 10, 2), (7, 10, 2), (7, 10, 2)],
+        "severe": [(14, 10, 2), (14, 10, 2), (8, 10, 2)],
+        "local_plateau": [(10, quantity, 3) for quantity in (8, 9, 10, 10, 11)],
+        "exercise_plateau": [(10, 10, 2)] * 5,
+    }[scenario]
+    for session, (first, second, rir) in enumerate(samples, 1):
+        store_execution(
+            engine, version, session, on(session - 1), rows(first, second, load=load, rir=rir)
+        )
+    (item,) = direct(engine, version, on(len(samples))).exercises
+    assert item.action == expected
+    assert len(item.required_goals) == 2
+    assert item.decision.primary.evidence.executions
+    if scenario == "assisted":
+        assert all(goal.assistance_kg == 20 for goal in item.goals)
+        assert any(note.code == "assistance_step_missing" for note in item.decision.notices)
+    if scenario == "weighted":
+        assert all(goal.weight == 7.5 for goal in item.goals)
+        assert item.decision.target_confidence is Confidence.MEDIUM
+    if scenario == "time":
+        assert item.target_rir is None and item.goals[0].minimum == 45
+        assert "41" not in item.reason
+    if scenario == "persistent":
+        assert item.required_goals[0].weight == 57.5 and item.required_goals[1].weight == 60
+    if scenario == "severe":
+        assert item.required_goals == (None, None)
+        assert item.decision.primary.confidence is Confidence.HIGH
+    if scenario.endswith("plateau"):
+        assert any("plateau" in restriction.code for restriction in item.decision.restrictions)
+
+
+@pytest.mark.parametrize(
+    ("convention", "unit", "quantity", "expected"),
+    [
+        ("external", "reps", 10, 10),
+        ("bodyweight", "reps", 10, 7),
+        ("assisted_bodyweight", "reps", 10, 7),
+        ("external", "seconds", 45, 31),
+    ],
+)
+def test_deload_and_first_return_keep_real_source_and_never_advance(
+    engine, convention, unit, quantity, expected
+):
+    timing = unit == "seconds"
+    exercise = (
+        replace(PRESS, target_min=30, target_max=60, target_unit=unit, target_rir=None)
+        if timing
+        else PRESS
+    )
+    version = plan(engine, exercise, settings=ProgressionSettings(START, 6))
+    mass = None if convention == "external" else 80
+    load = SetLoad(
+        convention,
+        60 if convention == "external" else 5,
+        mass,
+        20 if convention == "assisted_bodyweight" else 0,
+    )
+    store_execution(
+        engine, version, 1, on(4), rows(quantity, load=load, rir="timed" if timing else 2)
+    )
+    deload = direct(engine, version, on(5)).exercises[0]
+    assert deload.action == "deload"
+    assert [goal.minimum for goal in deload.goals] == [expected] * 2
+    assert deload.target_rir == (None if timing else 3)
+    assert deload.target_rir_max == (None if timing else 4)
+    assert deload.decision.phase_evidence.source.session_id == 1
+    with pytest.raises(ValueError, match="deload dates"):
+        load_normal_workout_recommendations(
+            engine, version.plan_id, slot(engine, version, on(5)).day_id, on(5), as_of=on(5)
+        )
+    store_execution(
+        engine, version, 2, on(5), rows(expected, load=load, rir="timed" if timing else 4)
+    )
+    returned = direct(engine, version, on(6)).exercises[0]
+    assert returned.action == "establish_baseline"
+    assert [goal.minimum for goal in returned.goals] == [quantity] * 2
+    assert returned.evidence_session_ids == (1,)
+    assert all(target.status is TargetStatus.PROVISIONAL for target in returned.decision.targets)
+
+
+def test_other_workout_deload_does_not_block_known_return_across_plan_revision(engine):
+    original = plan(engine, PRESS, settings=ProgressionSettings(START, 6))
+    own = original.draft.days[0]
+    other = replace(
+        own,
+        name="Other workout",
+        weekday=1,
+        exercises=(replace(PRESS, history_key="other-workout-press"),),
+    )
+    with patch("db.training_plans.date") as clock:
+        clock.today.return_value = START
+        earlier = save_training_plan(
+            engine,
+            replace(original.draft, effective_from=on(1), days=(own, other)),
+            plan_id=original.plan_id,
+        )
+    store_execution(engine, earlier, 1, on(4), rows(10))
+    store_execution(engine, earlier, 2, on(5), rows(10, rir=4))
+    store_execution(engine, earlier, 3, on(5) + timedelta(days=1), rows(10, rir=4))
+    with patch("db.training_plans.date") as clock:
+        clock.today.return_value = on(6)
+        changed = save_training_plan(
+            engine,
+            replace(
+                earlier.draft, effective_from=on(6), days=(replace(own, name="Renamed"), other)
+            ),
+            plan_id=earlier.plan_id,
+        )
+    returned = direct(engine, changed, on(6)).exercises[0]
+    assert returned.reason_code == "first_ordinary_baseline"
+    assert returned.evidence_session_ids == (1,)
+    assert [
+        ref.session_id
+        for ref in returned.decision.phase_evidence.boundary.performed_deloads.executions
+    ] == [2]
+    assert not returned.decision.phase_evidence.boundary.unverified_deloads.executions
+
+
+def test_alternative_needs_verified_selection_and_uses_its_own_setting(engine):
+    from db.plan_adherence import save_exercise_match
+
+    version = plan(engine, PRESS)
+    next_day = on(2)
+    upcoming = prepared(engine, version, next_day).upcoming
+    substitution = {upcoming.targets[0].plan_exercise_id: 12}
+    with pytest.raises(ValueError, match="approved alternative"):
+        direct(engine, version, next_day, substitutions=substitution)
+    for number in (1, 2):
+        occurrence = store_execution(engine, version, number, on(number - 1), rows(12), actual=12)
+        save_exercise_match(engine, number, upcoming.targets[0].plan_exercise_id, occurrence)
+    base = direct(engine, version, next_day).exercises[0]
+    actual = direct(engine, version, next_day, substitutions=substitution).exercises[0]
+    assert base.actual_exercise_id == 11 and not base.goals
+    assert actual.actual_exercise_id == 12 and actual.action == "maintain"
+    assert actual.decision.context.equipment.weight_increment_kg is None
+    moved = direct(
+        engine, version, next_day, substitutions=substitution, replacement_weight_steps={12: 5}
+    ).exercises[0]
+    assert moved.action == "increase_weight" and moved.goals[0].weight == 65
+    assert {ref.actual_exercise_id for ref in moved.decision.primary.evidence.executions} == {12}
+    assert direct(engine, version, next_day).exercises[0] == base
+
+
+def test_prepared_selection_reloads_after_link_unlink_and_plan_revision(engine):
+    version = plan(engine, PRESS)
+    store_execution(engine, version, 1, on(0), rows(10, rir=3))
+    held = prepared(engine, version, on(1))
+    before = recommend_prepared_workout(engine, held)
+    assert before.exercises[0].action == "increase_reps"
+    store_execution(engine, version, 2, on(1), rows(10))
+    assert recommend_prepared_workout(engine, held).exercises[0].reason_code == "already_recorded"
+    unassign_scheduled_session(engine, held.upcoming.slot.day_id, on(1), 2)
+    assert recommend_prepared_workout(engine, held).exercises[0].evidence_session_ids == (2,)
+    changed = revise(engine, version, on(1), replace(PRESS, target_min=6, target_max=8))
+    with pytest.raises(ValueError, match="Prepare the workout again"):
+        recommend_prepared_workout(engine, held)
+    new = direct(engine, changed, on(1)).exercises[0]
+    assert new.action == "establish_baseline" and [goal.minimum for goal in new.goals] == [8, 8]
+
+
+def test_unlinked_unknown_and_later_omission_cannot_supply_a_numeric_target(engine):
+    version = plan(engine, PRESS)
+    store_execution(engine, version, 1, on(0), rows(10, rir=3))
+    store_execution(engine, None, 2, on(1), rows(12))
+    unknown = direct(engine, version, on(2)).exercises[0]
+    assert unknown.reason_code == "unattributed_occurrence"
+    assert unknown.required_goals == (None, None) and not needs_starting_loads(
+        unknown, direct(engine, version, on(2)).block
+    )
+    store_execution(engine, version, 3, on(2), rows(), actual=13)
+    omitted = direct(engine, version, on(3)).exercises[0]
+    assert omitted.reason_code == "omission" and omitted.evidence_session_ids == (3,)
+
+
+def test_future_actual_and_legacy_settings_are_excluded_from_automatic_targets(engine):
+    version = plan(engine, PRESS)
+    store_execution(engine, version, 1, on(0), rows(10, load=None))
+    store_execution(engine, version, 2, on(1), rows(12))
+    before = direct(engine, version, on(2), as_of=on(0)).exercises[0]
+    assert before.reason_code == "load_setting_unverified"
+    assert before.evidence_session_ids == (1,)
+    assert before.required_goals == (None, None)
+
+
+def test_repeated_occurrences_require_positions_and_keep_independent_evidence(engine):
+    version = plan(engine, PRESS, replace(PRESS, history_key="press-second-position"))
+    store_execution(engine, version, 1, on(0), rows(10, rir=3))
+    with engine.begin() as conn:
+        conn.execute(
+            BASE["workout_exercises"]
+            .insert()
+            .values(workout_exercise_id=12, session_id=1, exercise_id=11)
+        )
+        for ordinal in (1, 2):
+            set_id = 110 + ordinal
+            conn.execute(
+                BASE["workout_sets"]
+                .insert()
+                .values(
+                    set_id=set_id,
+                    workout_exercise_id=12,
+                    set_number=ordinal,
+                    repetitions=8,
+                    weight=40,
+                    rir=2,
+                )
+            )
+            conn.execute(classifications.insert().values(set_id=set_id, is_warmup=False))
+            insert_set_load(conn, set_id, SetLoad("external", 40))
+    before = direct(engine, version, on(1))
+    assert [item.reason_code for item in before.exercises] == ["ambiguous_occurrence"] * 2
+    for target, occurrence in zip(prepared(engine, version, on(0)).upcoming.targets, (11, 12)):
+        save_exercise_match(engine, 1, target.plan_exercise_id, occurrence)
+    first, second = direct(engine, version, on(1)).exercises
+    assert [goal.weight for goal in first.goals] == [60, 60]
+    assert [goal.weight for goal in second.goals] == [40, 40]
+    assert {ref.occurrence_id for ref in first.decision.primary.evidence.executions} == {11}
+    assert {ref.occurrence_id for ref in second.decision.primary.evidence.executions} == {12}
+
+
+def test_complete_start_reads_legacy_key_and_explicit_save_keeps_existing_format(engine):
+    version = plan(engine, PRESS)
+    selected = prepared(engine, version, on(1))
+    original = load_legacy_workout_recommendations(
+        engine, version.plan_id, selected.upcoming.slot.day_id, on(1), as_of=on(1)
+    )
+    current = direct(engine, version, on(1))
+    (item,) = current.exercises
+    goals = (SetGoal(55, 8, 12, "reps", "external"),) * 2
+    assert needs_starting_loads(item, current.block)
+    save_starting_loads(engine, selected.upcoming, original.exercises[0], original.block, goals)
+    created = selected.plan_created_at
+    with engine.begin() as conn:
+        conn.execute(starting_loads.update().values(updated_at=created - timedelta(seconds=1)))
+    assert load_starting_loads(engine, selected.upcoming, item, current.block) == ()
+    with engine.begin() as conn:
+        conn.execute(starting_loads.update().values(updated_at=created + timedelta(seconds=1)))
+    assert load_starting_loads(engine, selected.upcoming, item, current.block) == goals
+    save_starting_loads(engine, selected.upcoming, item, current.block, goals)
+    with engine.connect() as conn:
+        payload, current_payload = conn.execute(select(starting_loads.c.loads_json)).scalars().all()
+        assert current_payload == payload
+    assert '"weight": 55' in payload
+    assert not direct(engine, version, on(1)).exercises[0].goals
+    copied = plan(engine, PRESS, name="Independent plan with reused lineage")
+    copied_preview = direct(engine, copied, on(1))
+    assert (
+        load_starting_loads(
+            engine,
+            prepared(engine, copied, on(1)).upcoming,
+            copied_preview.exercises[0],
+            copied_preview.block,
+        )
+        == ()
+    )
+
+
+def test_count_adaptation_and_manual_preview_detect_same_set_correction_after_commit(engine):
+    original = plan(engine, replace(PRESS, set_count=3))
+    store_execution(engine, original, 1, on(0), (*rows(12, 10), (8, SetLoad("external", 60), 2)))
+    changed = revise(engine, original, on(1), replace(PRESS, set_count=4))
+    selection = ManualTargetSelection(11, 4, MeasurementUnit.REPS, 9, SetLoad("external", 55))
+    held = prepared(engine, changed, on(1))
+    with read_scope():
+        workout = recommend_prepared_workout(engine, held)
+        (item,) = workout.exercises
+        current = item.decision
+        scope = current.manual_preview
+        assert [slot.number for slot in scope.slots] == [4]
+        assert item.required_goals[-1] is None
+        edited = replace(item, decision=apply_manual_preview(current, scope, (selection,)))
+        assert edited.required_goals[-1].weight == 55
+        assert edited.decision.targets[:3] == current.targets[:3]
+        assert edited.decision.targets[3].status is TargetStatus.MANUAL
+        from metrics.utils.recommendation_text import goal_summary
+
+        assert "S4: 55 kg" in goal_summary(edited)
+        assert "S4: 55 kg" in workout_template(
+            held.upcoming, replace(workout, exercises=(edited,)), {11: "Press"}
+        )
+        with pytest.raises(ValueError, match="ordinary manual-start"):
+            save_starting_loads(engine, held.upcoming, edited, workout.block, edited.goals)
+        with engine.begin() as conn:
+            conn.execute(
+                BASE["workout_sets"]
+                .update()
+                .where(BASE["workout_sets"].c.set_id == 101)
+                .values(repetitions=11)
+            )
+        fresh = recommend_prepared_workout(engine, held)
+        assert fresh == direct(engine, changed, on(1))
+        assert fresh.exercises[0].decision.manual_preview.fingerprint != scope.fingerprint
+        with pytest.raises(ValueError, match="stale or unavailable"):
+            apply_manual_preview(fresh.exercises[0].decision, scope, (selection,))
+    with engine.connect() as conn:
+        assert not conn.execute(select(starting_loads)).all()
+
+
+def test_streamlit_partial_preview_copy_and_same_id_correction_are_read_only(engine, monkeypatch):
+    original = plan(engine, replace(PRESS, set_count=3))
+    store_execution(engine, original, 1, on(0), (*rows(12, 10), (8, SetLoad("external", 60), 2)))
+    changed = revise(engine, original, on(1), replace(PRESS, set_count=4))
+    clipboard = []
+    monkeypatch.setattr("ui.utils.copy_workout._COPY", lambda *, data, key: clipboard.append(data))
+    app = AppTest.from_string("""
+import streamlit as st
+from ui.next_workout_view import NextWorkoutView
+
+manager, plan, day = st.session_state["fixture"]
+preview = NextWorkoutView(manager, {11: "Press"}).render(
+    plan.plan_id, (plan,), as_of=day
+)
+if preview is not None:
+    st.session_state["accepted_preview"] = preview
+""")
+    app.session_state["fixture"] = DataManager(engine=engine), changed, on(1)
+    before = database_fingerprint(engine)
+    app.run()
+    assert not app.exception and "S4: Unavailable" in app.code[0].value
+    initial = app.session_state["accepted_preview"].recommendation.exercises[0]
+    for choice in app.selectbox:
+        if choice.key and choice.key.startswith("partial_start_"):
+            choice.select("external")
+    next(field for field in app.number_input if field.label == "Press · Set 4 reps").set_value(9)
+    next(
+        field for field in app.number_input if "Set 4" in field.label and "load" in field.label
+    ).set_value(55.0)
+    next(button for button in app.button if button.label == "Apply to preview").click().run()
+    assert not app.exception
+    assert "S4: 55 kg × 9 reps (manual)" in app.code[0].value
+    assert clipboard[-1]["text"] == app.code[0].value + "\n"
+    edited = app.session_state["accepted_preview"].recommendation.exercises[0]
+    assert edited.decision.targets[:3] == initial.decision.targets[:3]
+    assert edited.decision.targets[3].status is TargetStatus.MANUAL
+    assert database_fingerprint(engine) == before
+    with engine.begin() as conn:
+        conn.execute(
+            BASE["workout_sets"]
+            .update()
+            .where(BASE["workout_sets"].c.set_id == 101)
+            .values(repetitions=11)
+        )
+    app.run()
+    assert not app.exception and "S4: Unavailable" in app.code[0].value
+    assert any("partial target was cleared" in note.value for note in app.caption)
+
+
+def test_insights_uses_the_same_active_decision_and_txt_only_reads_actual_fields(engine):
+    from ui.sidebar_upload import SidebarUpload
+
+    version = plan(engine, PRESS)
+    store_execution(engine, version, 1, on(0), rows(10, rir=3))
+    store_execution(engine, version, 2, on(1), rows(11, rir=3))
+    upcoming = prepared(engine, version, on(2)).upcoming
+    workout = direct(engine, version, on(2))
+    history = load_plan_performance(engine, version.plan_id, on(0), on(2))
+    before = database_fingerprint(engine)
+    report = compute_training_insights(
+        history, as_of=on(2), preview=WorkoutPreview(upcoming, workout)
+    )
+    item = workout.exercises[0]
+    assert item.action == "increase_reps"
+    assert any(annotation.recommendation is item for annotation in report.annotations)
+    text = workout_template(upcoming, workout, {11: "Press"})
+    assert "Target:" in text and "Plan:" in text
+    parser = object.__new__(SidebarUpload)
+    assert parser._parse_txt(text) is None
+    filled = text.replace("Result:\nRIR:", "Result: 8x55 / 7x50\nRIR: 2 / 0")
+    assert parser._parse_txt(filled) == [
+        {
+            "name": "Press",
+            "sets": [
+                {"reps": 8, "weight": 55.0, "rir": 2},
+                {"reps": 7, "weight": 50.0, "rir": 0},
+            ],
+        }
+    ]
+    assert database_fingerprint(engine) == before
+
+
+def test_txt_refuses_ambiguous_mixed_conventions_but_preserves_zero_external_load(engine):
+    version = plan(engine, PRESS)
+    mixed = ((10, SetLoad("external", 0), 2), (10, SetLoad("bodyweight", 0, 80), 2))
+    store_execution(engine, version, 1, on(0), mixed)
+    next_workout = prepared(engine, version, on(1)).upcoming
+    result = direct(engine, version, on(1))
+    assert [goal.load_type for goal in result.exercises[0].goals] == ["external", "bodyweight"]
+    assert workout_template_limitation(result)
+    with pytest.raises(ValueError, match="multiple load conventions"):
+        workout_template(next_workout, result, {11: "Press"})
+    store_execution(engine, version, 2, on(1), rows(10, load=SetLoad("external", 0)))
+    next_workout = prepared(engine, version, on(2)).upcoming
+    result = direct(engine, version, on(2))
+    assert "Target: 0 kg" in workout_template(next_workout, result, {11: "Press"})
+
+
+def test_legacy_policy_arguments_are_rejected_at_the_public_boundary(engine):
+    version = plan(engine, PRESS)
+    for options in ({"policy": ProgressionPolicy()}, {"deload_policy": DeloadPolicy()}):
+        with pytest.raises(TypeError, match="VNextPolicy"):
+            direct(engine, version, on(1), **options)
+    ordinary = VNextPolicy()
+    custom = replace(ordinary, history=replace(ordinary.history, max_age_days=42))
+    with read_scope():
+        assert direct(engine, version, on(1)).exercises[0].decision.policy == ordinary
+        assert direct(engine, version, on(1), policy=custom).exercises[0].decision.policy == custom
+
+
+def test_synthetic_semantic_report_and_benchmark_use_read_only_active_routes():
+    engine, version = create_fixture(weeks=2)
+    try:
+        report = compare_recommendations(engine, version)
+        assert report == compare_recommendations(engine, version)
+        assert (
+            report["legacy_rules"] == LEGACY_RULES_VERSION
+            and report["active_rules"] == RULES_VERSION
+        )
+        assert report["category_counts"]["SD08"] > 0
+        assert all(
+            item["active"]["slots"]
+            for scenario in report["scenarios"]
+            for item in scenario["exercises"]
+        )
+        comparison = compare_synthetic_fixture(engine, version)
+        (ordinary,) = [
+            item for item in comparison["scenarios"] if item["scenario"] == "verified_ordinary"
+        ]
+        assert [
+            (item["actual_exercise_id"], item["active"]["action"]) for item in ordinary["exercises"]
+        ] == [
+            (101, "maintain"),
+            (102, "increase_reps"),
+            (103, "reduce_weight"),
+            (104, "maintain"),
+            (105, "maintain"),
+            (106, "increase_weight"),
+        ]
+        assert ordinary["exercises"][0]["review_categories"] == ["SD01"]
+        assert ordinary["exercises"][4]["active"]["slots"][0]["goal"]["minimum"] == 20
+        measurements = benchmark(engine, version)
+        assert measurements["database_unchanged"]
+        assert measurements["warm_prepared"]["sql_count"] == 0
+    finally:
+        engine.dispose()

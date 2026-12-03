@@ -399,6 +399,8 @@ def test_readonly_database_service_loads_prior_month_and_returns_goals(schedule_
             ],
         )
         from db.set_classifications import classifications
+        from db.set_loads import insert_set_load
+        from models.set_load import SetLoad
 
         connection.execute(
             classifications.insert(),
@@ -408,6 +410,9 @@ def test_readonly_database_service_loads_prior_month_and_returns_goals(schedule_
                 for number in (1, 2, 3)
             ],
         )
+        for sid in (2, 3):
+            for number in (1, 2, 3):
+                insert_set_load(connection, sid * 10 + number, SetLoad("external", 60))
     assign_scheduled_session(engine, slots[0].day_id, first_day, 2)
     assign_scheduled_session(engine, slots[1].day_id, second_day, 3)
     with engine.connect() as connection:
@@ -417,7 +422,7 @@ def test_readonly_database_service_loads_prior_month_and_returns_goals(schedule_
     )[0]
     assert result.action == "increase_weight"
     assert result.goals[0].weight == 62.5
-    assert result.evidence_session_ids == (3,)
+    assert result.evidence_session_ids == (2, 3)
     with engine.connect() as connection:
         assert connection.execute(select(actual_sets)).mappings().all() == before
     with pytest.raises(ValueError, match="not scheduled"):

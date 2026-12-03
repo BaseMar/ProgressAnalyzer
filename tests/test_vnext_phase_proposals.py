@@ -487,13 +487,40 @@ def test_moved_early_deload_carries_its_current_cycle_identity():
     assert result.requires_ordinary_return and weights(result) == (60, 60)
 
 
-def test_unrelated_deload_stays_visible_without_controlling_ordinary_scope():
-    unrelated = deload(2, 30, scheduled=37, position=replace(POSITION, plan_id=9))
+@pytest.mark.parametrize(
+    "other_position",
+    [
+        replace(POSITION, plan_id=9),
+        replace(
+            POSITION,
+            version_id=POSITION.version_id + 1,
+            day_id=POSITION.day_id + 1,
+            workout_position=POSITION.workout_position + 1,
+            history_key="independent-workout",
+        ),
+    ],
+)
+def test_unrelated_deload_stays_visible_without_controlling_ordinary_scope(other_position):
+    unrelated = deload(2, 30, scheduled=37, position=other_position)
     ordinary = sample(1, 28, rir=3)
     analysis = history(ordinary, unrelated, context=target(31, ScheduledPhase.NORMAL))
     assert propose_phase_progression(analysis).kind is PhaseProposalKind.NONE
     assert analysis.performance.history.days[-1].observations[0].evidence.event == unrelated
     assert propose_ordinary_progression(analysis).change.action is Action.INCREASE_REPS
+
+
+def test_changed_workout_position_without_lineage_cannot_rule_out_a_relevant_deload():
+    unknown_position = replace(
+        POSITION,
+        version_id=POSITION.version_id + 1,
+        day_id=POSITION.day_id + 1,
+        workout_position=POSITION.workout_position + 1,
+        history_key=None,
+    )
+    suspect = deload(2, 30, scheduled=37, position=unknown_position)
+    result = offer(sample(1, 28, rir=3), suspect, context=target(31, ScheduledPhase.NORMAL))
+    assert result.boundary.unverified_deloads.executions == (suspect.source,)
+    assert "deload_boundary_unverified" in codes(result) and not result.targets
 
 
 def test_retained_deload_without_its_original_block_cannot_prove_return_boundary():

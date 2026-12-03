@@ -21,6 +21,7 @@ from metrics.plan_performance import compute_plan_performance
 from metrics.progression import recommend_workout
 from metrics.recommendation_history import approved_alternatives, recommendation_history
 from models.training_plan import ProgressionSettings, TrainingDay
+from scripts.legacy_recommendations import load_legacy_workout_recommendations
 from test_plan_performance import data
 from test_plan_schedule import schedule_data as schedule_data
 from test_progression import AS_OF, BLOCK, PLAN, recommend, upcoming, working
@@ -362,8 +363,8 @@ def test_database_revision_recovers_local_and_cross_workout_baselines(revised_pl
         for s in dm.load_scheduled_workouts(plan.plan_id, next_day, next_day)
         if s.name == "Upper A"
     )
-    result = dm.load_workout_recommendations(
-        plan.plan_id, slot.day_id, next_day, as_of=date.today()
+    result = load_legacy_workout_recommendations(
+        dm.engine, plan.plan_id, slot.day_id, next_day, as_of=date.today()
     )
     bench, incline, pullup, row = result.exercises
     assert bench.actual_exercise_id == 1 and not bench.goals
@@ -380,7 +381,8 @@ def test_database_revision_recovers_local_and_cross_workout_baselines(revised_pl
     planned = dm.load_scheduled_workout_targets(slot.day_id)
     alternatives = approved_alternatives(history, slot, planned.exercises, as_of=date.today())
     assert alternatives[1] == [6]
-    chosen = dm.load_workout_recommendations(
+    chosen = load_legacy_workout_recommendations(
+        dm.engine,
         plan.plan_id,
         slot.day_id,
         next_day,
@@ -423,12 +425,11 @@ NextWorkoutView(st.session_state['manager'], st.session_state['names']).render(
     assert "Based on:" not in html
     assert f"{thursday:%d %b %Y} · Upper B" not in html
     assert f"{monday:%d %b %Y} · Upper A" not in html
-    assert "3 × 9 reps · 85 kg" in html
+    assert "85 kg" not in html
     alternative = next(item for item in app.selectbox if item.key.endswith("_exercise"))
     alternative.select(6).run()
     assert not app.exception
     html = "\n".join(item.value for item in app.markdown)
     assert "Instead of Barbell Bench Press" in html
-    assert "Repeat result" in html
-    assert "3 × 9 reps · 85 kg" in html
+    assert "85 kg" not in html
     assert "Based on:" not in html

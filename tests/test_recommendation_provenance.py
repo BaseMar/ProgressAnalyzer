@@ -17,11 +17,14 @@ from db.set_classifications import classifications
 from models.progression import SetGoal
 from models.set_load import SetLoad
 from models.training_plan import ProgressionSettings, TrainingDay
+from scripts.legacy_recommendations import (
+    legacy_recommend_prepared,
+    load_legacy_workout_recommendations,
+)
 from test_bootstrap import fresh_engine as fresh_engine
 from test_import_evidence_integrity import (
     PRESS,
     START,
-    recommendation,
     record,
     saved_slot,
     workout_plan,
@@ -64,6 +67,14 @@ def prepare(manager, plan, day, *, as_of=None):
     return manager.prepare_plan_context(plan.plan_id, day, day, as_of=as_of or day).prepare_workout(
         slot.day_id, day
     )
+
+
+def recommendation(manager, plan, day, **options):
+    """Keep the original v3 provenance calculations pinned to the comparison route."""
+    slot = saved_slot(manager, plan, day)
+    return load_legacy_workout_recommendations(
+        manager.engine, plan.plan_id, slot.day_id, day, as_of=day, **options
+    ).exercises[0]
 
 
 def test_unlink_keeps_the_original_prescription(manager):
@@ -166,15 +177,15 @@ def test_public_service_refuses_a_prepared_slot_replaced_by_a_plan_revision(mana
     day = START + timedelta(weeks=1)
     held = prepare(manager, plan, day)
     assert describe(manager.recommend_prepared_workout(held).exercises[0]) == (
-        "increase_weight",
-        "upper_range_confirmed",
+        "maintain",
+        "supported_recorded_maintenance",
         (source,),
-        [(62.5, 8, 8)] * 3,
+        [(60, 12, 12)] * 3,
     )
     revised = revise(manager, plan, day)
     assert describe(
         manager.recommend_prepared_workout(prepare(manager, revised, day)).exercises[0]
-    ) == ("maintain", "prescription_changed", (source,), [(60, 6, 8)] * 3)
+    ) == ("establish_baseline", "adapted_prescription_baseline", (source,), [(60, 8, 8)] * 3)
     with pytest.raises(ValueError, match="Prepare|refresh|again"):
         manager.recommend_prepared_workout(held)
 
@@ -184,7 +195,7 @@ def test_public_service_refreshes_a_prepared_slot_after_link_and_unlink(manager)
     day = START + timedelta(weeks=1)
     source = record(manager, START, 1, plan=plan)
     held = prepare(manager, plan, day)
-    before = ("increase_weight", "upper_range_confirmed", (source,), [(62.5, 8, 8)] * 3)
+    before = ("maintain", "supported_recorded_maintenance", (source,), [(60, 12, 12)] * 3)
     assert describe(manager.recommend_prepared_workout(held).exercises[0]) == before
     session = record(manager, day, 1, (9, 9, 9), plan=plan)
     assert describe(manager.recommend_prepared_workout(held).exercises[0]) == (
@@ -199,10 +210,10 @@ def test_public_service_refreshes_a_prepared_slot_after_link_and_unlink(manager)
     slot = saved_slot(manager, plan, day)
     manager.unassign_scheduled_session(slot.day_id, day, session)
     assert describe(manager.recommend_prepared_workout(held).exercises[0]) == (
-        "increase_reps",
-        "one_more_rep",
+        "maintain",
+        "supported_recorded_maintenance",
         (session,),
-        [(60, 10, 10), (60, 9, 9), (60, 9, 9)],
+        [(60, 9, 9)] * 3,
     )
 
 
@@ -246,7 +257,7 @@ def test_held_recommendation_uses_import_corrections_relink_and_deletion(manager
         held = prepare(manager, plan, next_day)
 
         def evaluate():
-            return describe(manager.recommend_prepared_workout(held).exercises[0])
+            return describe(legacy_recommend_prepared(manager.engine, held).exercises[0])
 
         assert evaluate() == (
             "increase_weight",
@@ -316,27 +327,21 @@ def test_rollback_and_other_render_commit_refresh_authoritative_inputs(manager):
     with read_scope():
         held = prepare(manager, plan, day)
         before = manager.recommend_prepared_workout(held)
-        assert before.exercises[0].reason_code == "upper_range_confirmed"
+        assert before.exercises[0].reason_code == "supported_recorded_maintenance"
         with manager.engine.connect() as connection:
             transaction = connection.begin()
             connection.execute(classifications.insert().values(set_id=set_id, is_warmup=True))
             reader = DataManager(engine=ConnectionScope(connection))
-            assert (
-                reader.recommend_prepared_workout(held).exercises[0].reason_code
-                == "incomplete_sets"
-            )
+            preview = reader.recommend_prepared_workout(held).exercises[0]
+            assert preview.required_goals == (None,) * 3
+            assert preview != before.exercises[0]
             transaction.rollback()
         assert manager.recommend_prepared_workout(held) == before
         # Same engine, distinct render context. A completed application write invalidates both.
         with ThreadPoolExecutor(max_workers=1) as thread:
             thread.submit(manager.save_set_classifications, source, {set_id: True}).result()
         item = manager.recommend_prepared_workout(held).exercises[0]
-        assert describe(item) == (
-            "maintain",
-            "incomplete_sets",
-            (source,),
-            [(60, 12, 12), (60, 12, 12), (None, 8, 12)],
-        )
+        assert item == preview
 
 
 def test_retained_match_disambiguates_only_its_own_position(manager):
@@ -351,10 +356,10 @@ def test_retained_match_disambiguates_only_its_own_position(manager):
     day = START + timedelta(weeks=1)
     held = prepare(manager, primary, day)
     local = ("increase_reps", "one_more_rep", (source,), [(60, 10, 10), (60, 9, 9), (60, 9, 9)])
-    assert describe(manager.recommend_prepared_workout(held).exercises[0]) == local
+    assert describe(legacy_recommend_prepared(manager.engine, held).exercises[0]) == local
     manager.remove_exercise_match(source, target)
     assert (
-        manager.recommend_prepared_workout(held).exercises[0].reason_code
+        legacy_recommend_prepared(manager.engine, held).exercises[0].reason_code
         == "ambiguous_recorded_exercises"
     )
     manager.save_exercise_match(source, target, entry)

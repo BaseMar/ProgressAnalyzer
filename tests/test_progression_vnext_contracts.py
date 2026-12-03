@@ -6,6 +6,7 @@ from datetime import date, datetime, time
 import pytest
 
 from models.progression import (
+    LEGACY_RULES_VERSION,
     RULES_VERSION,
     ExerciseRecommendation,
     ProgressionPolicy,
@@ -449,5 +450,6 @@ def test_deployed_constructors_and_defaults_stay_compatible():
     )
     assert ProgressionPolicy() == ProgressionPolicy(1, 21, 0.10, 4, 5)
     assert DeployedDeloadPolicy() == DeployedDeloadPolicy(1.0, 0.3, 0.4, 3, 1, 4)
-    assert item.rules_version == RULES_VERSION == "double-progression-2026-11-v3"
+    assert item.rules_version == LEGACY_RULES_VERSION == "double-progression-2026-11-v3"
+    assert RULES_VERSION == "history-driven-2026-12-vnext"
     assert VNextPolicy.policy_id != RULES_VERSION

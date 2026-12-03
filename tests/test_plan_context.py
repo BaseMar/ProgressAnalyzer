@@ -9,6 +9,7 @@ import pytest
 from data_manager import DataManager
 from db.progression import load_workout_recommendations
 from db.read_cache import read_scope
+from models.progression import RULES_VERSION
 from scripts.baseline_fixture import AS_OF, create_fixture
 from services.recommendations import prepare_plan_context, recommend_prepared_workout
 
@@ -68,13 +69,20 @@ def test_broad_preview_window_preserves_the_recorded_history_cutoff(preview_cont
     engine, _, context = preview_context
     workout = next(w for w in context.history.workouts if w.slot.scheduled_date == AS_OF)
     result = recommend_prepared_workout(engine, context.prepare_workout(workout.slot.day_id, AS_OF))
-    bench, _, pullup, curl, *_ = result.exercises
-    assert [goal.weight for goal in bench.goals] == [
-        62.5
-    ] * 3  # Future 200 kg is outside the evidence cutoff.
-    assert bench.target_rir == 3
-    assert all(goal.weight == 0 and goal.load_type == "bodyweight" for goal in pullup.goals)
-    assert [goal.weight for goal in curl.goals] == [12.0, 10.0, 10.0]
+    bench = result.exercises[0]
+    assert bench.decision.context.as_of == AS_OF
+    assert bench.decision.context.prescription.target_rir == 3
+    assert bench.required_goals == (None,) * 3
+    assert all(
+        ref.performed_on <= AS_OF
+        for item in result.exercises
+        for refs in (
+            item.decision.primary.evidence,
+            *(notice.evidence for notice in item.decision.notices),
+        )
+        for ref in refs.executions
+    )
+    assert all(goal.weight != 200 for item in result.exercises for goal in item.goals)
 
 
 def test_context_rejects_unrelated_versions_and_unavailable_workouts(preview_context):
@@ -103,4 +111,6 @@ def test_facade_accepts_an_isolated_engine_without_loading_configuration(preview
         result = manager.recommend_prepared_workout(
             context.prepare_workout(workout.slot.day_id, AS_OF)
         )
-    assert result.exercises[0].goals[0].weight == 62.5
+    assert result.rules_version == RULES_VERSION
+    assert result.exercises[0].decision.context.actual_exercise_id == 1
+    assert result.exercises[0].required_goals == (None,) * 3

@@ -2,8 +2,49 @@
 
 from models.progression import MANUAL_START_REASONS
 
+_COMPLETE_START_CODES = frozenset(
+    (
+        "no_history",
+        "omission",
+        "expired",
+        "continuation_gap_exceeded",
+        "adaptation_higher_range_unverified",
+        "adaptation_reserve_unverified",
+        "adaptation_setting_unverified",
+    )
+)
+
+
+def complete_setup_allowed(decision):
+    return (
+        decision.context.phase in ("normal", "unconfigured")
+        and decision.primary.reason_code in _COMPLETE_START_CODES
+        and all(item.goal is None for item in decision.targets)
+        and not (
+            decision.phase_evidence is not None
+            and decision.phase_evidence.boundary is not None
+            and not decision.phase_evidence.fresh_baseline.executions
+        )
+        and not any(
+            item.code
+            in (
+                "duplicate_conflict",
+                "ambiguous_occurrence",
+                "unattributed_occurrence",
+                "exercise_identity_unverified",
+                "observation_order_unresolved",
+                "unit_changed",
+                "unresolved_severe_regression",
+                "severe_history_needs_baseline_review",
+            )
+            for item in decision.restrictions
+        )
+    )
+
 
 def needs_starting_loads(item, block):
+    if item.decision is not None:
+        return block.phase in ("normal", "unconfigured") and complete_setup_allowed(item.decision)
     return (
         not item.goals
         and block.phase in ("normal", "unconfigured")
@@ -25,7 +66,11 @@ def empty_target_text(item, block):
     elif item.reason_code == "missing_rir":
         guidance = "Complete the recorded RIR in History."
     if block.phase == "deload":
-        if item.reason_code in ("no_normal_baseline", "manual_start"):
+        if item.reason_code in (
+            "no_normal_baseline",
+            "manual_start",
+            "no_ordinary_source_in_cycle",
+        ):
             guidance = "A comparable ordinary execution is needed for this deload."
         elif item.reason_code == "history_gap":
             guidance = "The ordinary execution is too old to calculate a deload target."
@@ -77,10 +122,30 @@ def goal_reserve(item):
     return f"RIR ≥ {item.target_rir}"
 
 
+def slot_status_text(target):
+    return {"established": "", "provisional": "Provisional", "manual": "Manual"}[target.status]
+
+
 def goal_summary(item):
     """Keep uniform loads compact while preserving unequal per-set targets."""
     if not item.goals:
         return "Target not available yet"
+    uniform_status = ""
+    if item.decision is not None:
+        targets = item.decision.targets
+        statuses = {slot_status_text(target) for target in targets}
+        if any(target.goal is None for target in targets) or len(statuses) > 1:
+            labels = []
+            for target in targets:
+                goal = target.goal
+                label = f"{goal_load(goal)} × {goal_quantity(goal)}" if goal else "Unavailable"
+                if goal and (status := slot_status_text(target)):
+                    label += f" ({status.lower()})"
+                labels.append(f"S{target.slot}: {label}")
+            if reserve := goal_reserve(item):
+                labels.append(reserve)
+            return " · ".join(labels)
+        uniform_status = next(iter(statuses))
     first = item.goals[0]
     if (
         first.load_type in ("legacy", "external")
@@ -99,7 +164,7 @@ def goal_summary(item):
             if len(set(quantities)) == 1
             else " / ".join(quantities)
         )
-        load = f"{goal_load(first)} · " if first.weight else ""
+        load = f"{goal_load(first)} · " if first.weight or item.decision is not None else ""
         label = f"{load}{quantity} {unit}"
     else:
         label = " · ".join(
@@ -108,6 +173,8 @@ def goal_summary(item):
         )
     if reserve := goal_reserve(item):
         label += f" · {reserve}"
+    if uniform_status:
+        label += f" · {uniform_status}"
     if item.reason_code == "time_below_range":
         label += f" · {recommendation_note(item)}"
     return label

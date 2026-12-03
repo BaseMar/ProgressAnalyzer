@@ -125,22 +125,22 @@ Architecture tests protect these calculation/model boundaries.
 [`services/recommendations.py`](../services/recommendations.py) has three main
 operations:
 
-1. `prepare_plan_context` loads version snapshots and complete linked history
-   for a requested plan and date window. Earlier history and early recordings
-   of future planned slots remain available through the existing performance
-   reader. The authoritative version list comes from storage. Supplied version
-   snapshots must belong to the selected plan.
+1. `prepare_plan_context` loads the plan creation timestamp, version snapshots
+   and scheduled occurrences. Its linked history supplies approved alternative
+   choices and shares the existing plan performance reader. The supplied
+   versions must belong to the selected plan.
 2. `PlanReadContext.prepare_workout` selects an actual scheduled workout from
    that context. It returns a `PreparedWorkout` with the same history, versions,
    preview window and explicit evidence cutoff. The immutable types live in
    [`models/plan_context.py`](../models/plan_context.py).
 3. `recommend_prepared_workout` re-resolves the selected plan occurrence in the
-   current read scope. It identifies the selected version by its ID and creation
-   timestamp, so a reused SQLite row ID cannot revive a deleted selection. It rejects a removed or superseded occurrence with a
-   recoverable error and returns the recorded state for a newly linked occurrence.
-   The pure engine receives the refreshed snapshot, including exact-exercise
-   evidence across plans. A confirmed alternative shares that render's plan read
-   and supplies its own exercise ID and equipment step.
+   current read scope. Plan and effective-version creation timestamps guard
+   against reused IDs. Removed or superseded occurrences require a fresh selection.
+   A newly linked occurrence returns the recorded-state guard.
+4. Both routes build the same `UpcomingContext`, then use the raw vNext history
+   adapter, history selection, set measurement, historical assessment and the
+   pure decision resolver. An approved alternative supplies its own identity and
+   optional verified weight step. Legacy policy arguments are rejected.
 
 Overview's **Next workout** prepares one context covering its history and four-week
 preview window. Workout selection, ordinary targets and alternative previews
@@ -158,13 +158,14 @@ its separate plan-specific rules for plan-context observations.
 
 The next-workout view uses the prepared workout's target identities.
 `metrics/recommendation_history.py` owns the pure selection of confirmed alternatives.
-Cards use short presentation notes and actionable caveats, without source-session
-paragraphs or raw references. Detailed manual-start references stay in the existing
-setup expander. `ui/utils/recommendation_sets.py` groups identical set targets
-for cards and gives different targets numbered rows in their recorded order.
-The target RIR appears once per exercise, including zero and deload ranges.
-Load conventions, missing values and assistance remain explicit. Copied workouts
-and other callers retain their existing `goal_summary` formatting.
+The public exercise wrapper exposes the authoritative `ExerciseDecision` and
+the ordered nullable `required_goals` projection. The compatibility `goals`
+returns supported entries. Cards and TXT use the ordered slot entries for
+partial targets and keep plan bounds separate. Next Workout passes the accepted
+preview to Copy Workout and Training Insights. Training Insights associates a
+target with a compatible cited occurrence. Partial editing re-reads the current
+decision before applying the in-memory selection. Complete ordinary starting loads
+use the existing save path and payload format.
 
 Contexts are immutable. The pure calculation functions accept snapshots for
 deterministic comparisons. The public service treats a prepared workout as a
@@ -363,8 +364,9 @@ the table. No workout data or historical links are rewritten by the migration.
 `DataManager.load_workout_recommendations(plan_id, day_id, scheduled_date, as_of=...)`
 returns immutable `WorkoutRecommendation` and per-exercise targets, including
 dates, block phase, source IDs, limitations and the rules version.
-`services.recommendations` coordinates prepared inputs and the pure
-`metrics.progression.recommend_workout` engine for arbitrary dates.
+`services.recommendations` coordinates the active vNext pipeline. The branch
+reports `history-driven-2026-12-vnext`. The v3 path in
+`scripts.legacy_recommendations` serves tests and synthetic comparison only.
 
 `db.progression` intentionally re-exports the service entry points for existing
 callers. Its `load_normal_workout_recommendations` wrapper rejects deload dates.
@@ -374,7 +376,8 @@ in `ui.utils.set_load_inputs` are also intentional. New storage callers use
 aggregate metrics engine or the old input builder.
 
 For behavior, read the [calculation rules](calculation-rules.md) and
-[recommendation rules](progression-rules.md). For installation and explicit
+[approved vNext recommendation policy](progression-policy-vnext.md).
+For installation and explicit
 migration commands, use [local setup](getting-started.md).
 
 ## Fresh-install schema and demo data

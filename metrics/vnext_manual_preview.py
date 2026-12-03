@@ -7,6 +7,7 @@ from datetime import date, datetime, time
 from enum import Enum
 from fractions import Fraction
 
+from metrics.utils.recommendation_text import complete_setup_allowed
 from metrics.vnext_adaptation import settings_available
 from metrics.vnext_decision_text import explanation
 from models.progression import SetGoal
@@ -185,3 +186,34 @@ def apply_manual_preview(
         )
         targets[choice.slot - 1] = replace(prior, decision=decision, goal=goal, reserve=reserve)
     return replace(current, targets=tuple(targets))
+
+
+def apply_complete_start(current, goals, *, saved):
+    """Project complete prospective settings onto the internal decision."""
+    items(goals, SetGoal, "complete starting loads")
+    if not complete_setup_allowed(current) or len(goals) != len(current.targets):
+        raise ValueError("A complete start requires every unresolved ordinary target")
+    plan = current.context.prescription
+    reserve = ReserveBand(plan.target_rir) if plan.target_rir is not None else None
+    code = "manual_start_selected"
+    text = (
+        "Saved starting loads. Log and link the workout."
+        if saved
+        else "Starting loads for this preview. Log and link the workout."
+    )
+    primary = Decision(
+        Action.ESTABLISH_BASELINE, code, text, Confidence.HIGH, current.primary.evidence
+    )
+    targets = []
+    for existing, goal in zip(current.targets, goals, strict=True):
+        if (
+            goal.weight is None
+            or goal.unit != plan.unit
+            or (goal.minimum, goal.maximum) != (plan.target_min, plan.target_max)
+            or goal.load_type == "assisted_bodyweight"
+            and goal.assistance_kg is None
+        ):
+            raise ValueError("Provide a complete setting in the planned quantity range")
+        decision = replace(primary, evidence=existing.decision.evidence)
+        targets.append(replace(existing, decision=decision, goal=goal, reserve=reserve))
+    return replace(current, primary=primary, targets=tuple(targets))

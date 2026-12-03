@@ -104,13 +104,13 @@ def refresh_committed_reads(source):
 
 
 @contextmanager
-def read_scope():
+def read_scope(*, fresh=False):
     """Keep one render's reads together and discard them on every exit path.
 
     Nested services reuse the active scope. Outside a scope, readers always
     query the database. Successful or attempted writes invalidate scoped reads.
     """
-    if _current.get() is not None:
+    if _current.get() is not None and not fresh:
         yield
         return
     cache = _ReadCache()

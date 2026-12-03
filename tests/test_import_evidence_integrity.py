@@ -215,8 +215,16 @@ def test_imported_purpose_and_rir_agree_with_review_and_recommendation(manager, 
         )
         == expected
     )
+    # First verify that an unassigned import cannot establish prescription or
+    # occurrence identity. Assign the saved workout explicitly before assessing it.
     item = recommendation(manager, plan, START + timedelta(days=7))
-    assert item.reason_code == "missing_rir"
+    assert item.reason_code == "unattributed_occurrence"
+    assert not item.goals
+    original = saved_slot(manager, plan, START)
+    manager.assign_scheduled_session(original.day_id, START, session_id)
+    item = recommendation(manager, plan, START + timedelta(days=7))
+    assert item.action == "maintain"
+    assert any(notice.code == "reserve_missing" for notice in item.decision.notices)
     assert item.evidence_session_ids == (session_id,)
     assert [(goal.weight, goal.minimum, goal.maximum) for goal in item.goals] == [
         (60, 11, 11),
@@ -271,18 +279,19 @@ def test_service_retains_linked_omission_and_allows_later_valid_execution(manage
     omission = record(manager, omitted_date, 3, plan=plan, scheduled=START + timedelta(days=7))
     item = recommendation(manager, plan, START + timedelta(days=14))
     assert (item.action, item.reason_code, item.goals) == (
-        "insufficient_data",
-        "incomplete_sets",
+        "establish_baseline",
+        "omission",
         (),
     )
     assert item.evidence_session_ids == (omission,)
     assert item.evidence_dates == (omitted_date,)
-    assert item.evidence_workouts == ("Press",)
+    assert item.decision.primary.evidence.executions[0].occurrence_id is None
     assert older != omission
     assert manager.load_workout_exercises().exercise_id.tolist() == [1, 3]
     complete = record(manager, START + timedelta(days=14), 1, plan=plan)
     item = recommendation(manager, plan, START + timedelta(days=21))
-    assert item.reason_code == "upper_range_confirmed" and item.evidence_session_ids == (complete,)
+    assert item.reason_code == "supported_recorded_maintenance"
+    assert item.evidence_session_ids == (complete,)
 
 
 def test_service_keeps_partial_unlinked_and_cross_plan_performance(manager):
@@ -296,18 +305,16 @@ def test_service_keeps_partial_unlinked_and_cross_plan_performance(manager):
     record(manager, START + timedelta(days=1), 3, plan=plan)
     day = START + timedelta(days=7)
     item = recommendation(manager, plan, day)
-    assert item.reason_code == "upper_range_confirmed" and item.evidence_session_ids == (older,)
+    assert item.reason_code == "supported_recorded_maintenance"
+    assert item.evidence_session_ids == (older,)
     partial = record(manager, day, 1, (11, 10), plan=plan)
     item = recommendation(manager, plan, day + timedelta(days=7))
-    assert item.reason_code == "incomplete_sets" and item.evidence_session_ids == (partial,)
-    assert [(goal.weight, goal.minimum, goal.maximum) for goal in item.goals] == [
-        (60, 11, 11),
-        (60, 10, 10),
-        (None, 8, 12),
-    ]
+    assert item.action == "establish_baseline" and partial in item.evidence_session_ids
+    assert item.required_goals == (None,) * 3
     unlinked = record(manager, day + timedelta(days=6), 1)
     item = recommendation(manager, plan, day + timedelta(days=7))
-    assert item.reason_code == "upper_range_confirmed" and item.evidence_session_ids == (unlinked,)
+    assert item.reason_code == "unattributed_occurrence"
+    assert item.evidence_session_ids == (unlinked,) and not item.goals
 
 
 def test_service_preserves_replacements_and_same_day_actual_order(manager):
@@ -322,14 +329,15 @@ def test_service_preserves_replacements_and_same_day_actual_order(manager):
     manager.save_exercise_match(replacement, target, replacement_entry)
     upcoming = day + timedelta(days=7)
     item = recommendation(manager, plan, upcoming)
-    assert item.reason_code == "upper_range_confirmed" and item.evidence_session_ids == (older,)
+    assert item.reason_code == "supported_recorded_maintenance"
+    assert item.evidence_session_ids == (older,)
     item = recommendation(
         manager, plan, upcoming, substitutions={target: 3}, replacement_weight_steps={3: 5}
     )
-    assert item.reason_code == "upper_range_confirmed" and item.evidence_session_ids == (
+    assert item.reason_code == "supported_recorded_maintenance" and item.evidence_session_ids == (
         replacement,
     )
-    assert item.actual_exercise_id == 3 and item.goals[0].weight == 65
+    assert item.actual_exercise_id == 3 and item.goals[0].weight == 60
 
     manager.remove_exercise_match(replacement, target)
     # This unlinked entry has a higher ID, but was performed earlier than the omission.
@@ -345,10 +353,10 @@ def test_service_preserves_replacements_and_same_day_actual_order(manager):
             .values(session_id=earlier)
         )
     item = recommendation(manager, plan, upcoming)
-    assert item.reason_code == "incomplete_sets" and item.evidence_session_ids == (replacement,)
+    assert item.reason_code == "unattributed_occurrence" and item.evidence_session_ids == (earlier,)
     with manager.engine.begin() as connection:
         connection.execute(
             sessions.update().where(sessions.c.session_id == earlier).values(start_time=time(9))
         )
     item = recommendation(manager, plan, upcoming)
-    assert item.reason_code == "upper_range_confirmed" and item.evidence_session_ids == (earlier,)
+    assert item.reason_code == "unattributed_occurrence" and item.evidence_session_ids == (earlier,)

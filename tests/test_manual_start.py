@@ -22,6 +22,15 @@ def snapshot(engine):
         return tuple(connection.execute(select(table)).all() for table in (actual_sets, links))
 
 
+def choose_conventions(app, convention="external"):
+    choices = [item for item in app.selectbox if item.key and item.key.endswith("_convention")]
+    assert choices
+    for choice in choices:
+        choice.select(convention)
+    app.run()
+    return app
+
+
 def test_ambiguous_unlinked_entries_require_a_choice_without_changing_history(schedule_data):
     engine, _, source, sessions = schedule_data
     with engine.begin() as connection:
@@ -59,14 +68,13 @@ def test_ambiguous_unlinked_entries_require_a_choice_without_changing_history(sc
     html = exercise_html(app)
     assert "90 kg" not in html
     assert "Based on:" not in html and "27 Apr 2026" not in html
-    assert "Starting loads needed" in html
-    assert "RIR ≥ 2" in html
-    assert "Target not available yet" not in html
-    assert len([n for n in app.number_input if n.key.startswith("manual_start_")]) == 3
+    assert "Unavailable" in html
+    assert "RIR ≥ 2" not in html
+    assert not [n for n in app.number_input if n.key.startswith("manual_start_")]
     assert snapshot(engine) == before
     slot = load_scheduled_workouts(engine, plan.plan_id, NEXT, NEXT)[0]
     result = load_workout_recommendations(engine, plan.plan_id, slot.day_id, NEXT, as_of=AS_OF)
-    assert result.exercises[0].reason_code == "history_gap"
+    assert result.exercises[0].reason_code == "ambiguous_occurrence"
     assert not result.exercises[0].goals
 
 
@@ -93,6 +101,7 @@ def test_manual_fallback_without_history_saves_across_dates_and_browser_sessions
     assert "Starting loads needed" in exercise_html(app)
     assert "Plan: 3 sets, 6–10 reps; RIR: 2" in app.code[0].value
     assert "Target: Starting loads needed." in app.code[0].value
+    choose_conventions(app)
     inputs = [n for n in app.number_input if n.key.startswith("manual_start_")]
     assert len(inputs) == 3 and all(n.value is None for n in inputs)
     for field in inputs:
@@ -104,7 +113,8 @@ def test_manual_fallback_without_history_saves_across_dates_and_browser_sessions
     assert "RIR ≥ 2" in exercise_html(app)
     template = app.code[0].value
     assert "Target: 55 kg · 3 × 6–10 reps · RIR ≥ 2" in template
-    assert "Plan:" not in template
+    assert "Plan: 3 sets, 6–10 reps; RIR: 2" in template
+    assert "Manual" in template
     assert "Result:\nRIR:" in template
     assert "__" not in template
     assert "Choose starting loads" not in [expander.label for expander in app.expander]
@@ -112,10 +122,7 @@ def test_manual_fallback_without_history_saves_across_dates_and_browser_sessions
     assert snapshot(engine) == before
     slot = load_scheduled_workouts(engine, revised.plan_id, NEXT, NEXT)[0]
     original = load_workout_recommendations(engine, revised.plan_id, slot.day_id, NEXT, as_of=AS_OF)
-    assert (
-        original.exercises[0].reason_code == "no_normal_baseline"
-        and not original.exercises[0].goals
-    )
+    assert original.exercises[0].reason_code == "no_history" and not original.exercises[0].goals
     other = load_scheduled_workouts(engine, revised.plan_id, date(2026, 6, 1), date(2026, 6, 1))[0]
     app.selectbox(key=f"next_workout_{revised.plan_id}").select(
         f"{other.day_id}:{other.scheduled_date}"
@@ -190,24 +197,21 @@ NextWorkoutView(st.session_state['manager'],st.session_state['names']).render(
         if s.name == "Upper A"
     )
     app.selectbox(key=f"next_workout_{plan.plan_id}").select(f"{slot.day_id}:{next_day}").run()
-    fields = [n for n in app.number_input if "Pull-Up" in n.label]
-    assert len(fields) == 3
-    assert all("additional load (kg)" in n.label and n.value is None for n in fields)
-    assert any("90.3 kg recorded" in item.value for item in app.caption)
-    for field in fields:
-        field.set_value(0.0)
-    app.run()
+    assert not [n for n in app.number_input if "Pull-Up" in n.label]
     assert not app.exception
-    assert "bodyweight + 0 kg" in exercise_html(app)
-    assert "90.3 kg ×" not in exercise_html(app)
+    assert "Pull-Up" in exercise_html(app)
+    assert "bodyweight + 0 kg" not in exercise_html(app)
+    assert "90.3 kg" not in exercise_html(app)
 
 
 def test_saved_start_is_replaced_by_actual_training_history(schedule_data):
     from db.plan_schedule import assign_scheduled_session
+    from db.set_loads import insert_set_load
+    from models.set_load import SetLoad
 
     engine, _, source, sessions = schedule_data
     plan = seed_without_records(engine, source)
-    app = start_app(engine, plan)
+    app = choose_conventions(start_app(engine, plan))
     for field in app.number_input:
         if field.key.startswith("manual_start_"):
             field.set_value(55.0)
@@ -225,16 +229,25 @@ def test_saved_start_is_replaced_by_actual_training_history(schedule_data):
         connection.execute(
             actual_sets.insert(),
             [
-                dict(workout_exercise_id=200, set_number=n, weight=60.0, repetitions=10, rir=2)
+                dict(
+                    set_id=200 + n,
+                    workout_exercise_id=200,
+                    set_number=n,
+                    weight=60.0,
+                    repetitions=10,
+                    rir=2,
+                )
                 for n in (1, 2, 3)
             ],
         )
+        for n in (1, 2, 3):
+            insert_set_load(connection, 200 + n, SetLoad("external", 60))
     slot = load_scheduled_workouts(engine, plan.plan_id, date(2026, 5, 18), date(2026, 5, 18))[0]
     assign_scheduled_session(engine, slot.day_id, slot.scheduled_date, 2)
     app.run()
     assert not app.exception
-    assert "Increase load" in exercise_html(app)
-    assert "62.5 kg" in exercise_html(app)
+    assert "Repeat result" in exercise_html(app)
+    assert "60 kg" in exercise_html(app)
     assert "Saved starting loads" not in exercise_html(app)
     assert not [n for n in app.number_input if n.key.startswith("manual_start_")]
 
@@ -253,7 +266,7 @@ def test_setup_stays_until_every_exercise_is_saved_then_hides(schedule_data):
             progression=ProgressionSettings(date(2026, 5, 4), 7),
         ),
     )
-    app = start_app(engine, plan)
+    app = choose_conventions(start_app(engine, plan))
     inputs = [n for n in app.number_input if n.key.startswith("manual_start_")]
     assert len(inputs) == 6
     for field in inputs[:3]:
@@ -299,10 +312,12 @@ def test_missing_storage_keeps_preview_available_and_explains_unsaved_choices(sc
     plan = seed_without_records(engine, source)
     app = start_app(engine, plan)
     assert any("saving is unavailable" in warning.value for warning in app.warning)
+    choose_conventions(app, "bodyweight")
     for field in app.number_input:
         if field.key.startswith("manual_start_"):
-            field.set_value(55.0)
+            field.set_value(0.0)
     app.run()
     assert not app.exception
     assert "Starting loads selected" in exercise_html(app)
+    assert "bodyweight + 0 kg" in exercise_html(app)
     assert "Saved starting loads" not in exercise_html(app)

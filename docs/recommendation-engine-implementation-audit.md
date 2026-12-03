@@ -675,6 +675,90 @@ suite passed 1,604 tests with 58 PostgreSQL-only skips. With disposable
 PostgreSQL 17.12 and psycopg2, the full suite passed 1,662 tests with zero
 skips. Ruff, formatting, documentation links and diff checks passed.
 
+### Phase 4.11 feature-branch integration
+
+The Phase 4.10 workflow passed on
+`4647507bf9e7c893c77d9b9cb52db277c7968d37`. Both Python jobs passed 1,662
+tests with zero skips, and Docker Compose acceptance passed.
+[GitHub Actions run 46963757944](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/46963757944)
+
+The feature branch switches the public rules identity to
+`history-driven-2026-12-vnext`. [The recommendation service](../services/recommendations.py)
+shares one evaluation path across direct, prepared and ordinary-only callers.
+It revalidates the selected plan, version and occurrence, builds each
+`UpcomingContext` with the original plan creation identity, saved block,
+exercise lineage, order, working prescription and both dates, then runs the
+[raw history reader](../db/vnext_history.py), history selection, set measurement,
+historical assessment and decision resolver. Linked and retained source context
+stays distinct from the upcoming context. Malformed raw sets reach the analyzer
+even if they cannot be mapped in the alternative-selection snapshot. A deload
+with known distinct lineage in another workout remains visible without blocking
+the current workout's return across plan versions. Missing lineage still requires
+conservative review.
+
+The configured external or added-weight increment and an explicitly entered
+replacement increment are the available equipment inputs. The application has
+no verified assistance increment, available setting inventories, incidental
+programming intent, deload reserve override or manual setting-change provenance.
+Rules that need those inputs remain limited. Custom active policy uses
+`VNextPolicy`. Explicit legacy policy arguments are rejected.
+
+[The public exercise wrapper](../models/progression.py) carries the immutable
+decision and ordered nullable required goals. The existing compact goals
+projection contains supported goals. Next Workout, Copy Workout and Training
+Insights use the accepted preview. The TXT parser still reads only performed
+fields. Copy Workout is unavailable for an exercise with multiple load
+conventions because the format applies one convention per exercise block.
+
+Complete ordinary starting loads retain their existing JSON format and atomic
+upsert. Verified leading positions with compatible legacy no-history keys can
+read saved starts when the save timestamp follows creation of their uniquely
+identified plan. Shared lineage, reused IDs and unverified preceding exercise
+context require re-selection. New keys record material context and equipment.
+Partial previews are in-memory only. They validate a fresh decision before merging
+eligible unresolved slots and invalidate on source corrections even when a set
+keeps its ID. Severe, critical and phase restrictions continue to apply.
+
+The existing read scope caches equivalent inputs. Prepared selection is checked
+again before evaluation. Explicit refresh and caller-owned transaction adapters
+use isolated read scopes. Related writes retain the existing cache invalidation
+mechanisms. The adapter shares connections and batch-reads sets for each selected
+exercise. Cold work grows with the number of exercises and distinct evidence
+scopes. Evaluation, formatting and preview produce no stored recommendations.
+
+The frozen v3 fixture continues to use the explicit
+[legacy comparison route](../scripts/legacy_recommendations.py). Application
+routes use vNext exclusively. Run
+`python -m scripts.compare_recommendations --output phase411-comparison.json`
+against synthetic records for both results, per-slot evidence and candidate
+SD01–SD09 tags. Use `--benchmark` for the read-only counts and timings. Category
+tags help review the concrete changes. Phase 4.12 still owns classification and
+approval of every changed output and the release gate.
+
+The synthetic comparison records 48 changed exercise decisions across eight
+scenarios. Controlled ordinary examples include the one-ceiling hold, a
+reserve-backed repetition increase, persistent-regression reduction, persistent
+plateau, a provisional 20-second hold and weighted-bodyweight progression.
+The historical workload also includes unresolved unlinked occurrences,
+unverified return baselines and outside-gap phase sources. Two independent
+captures were byte-identical. Every row has at least one candidate category.
+The fixture does not exercise verified incidental equipment programming.
+
+Validation used Python 3.12.2 in a committed-code export with the scoped
+changes overlaid. The SQLite-only suite passed 1,634 tests with 84
+PostgreSQL-only skips. The full suite with disposable PostgreSQL 17.12 passed
+1,718 tests with zero skips. All 53 integration cases passed when both database
+backends were enabled. The focused vNext suite passed 703 tests with 35
+PostgreSQL-only skips, and the 10 frozen baseline tests passed unchanged.
+Ruff lint, formatting of all 258 Python files, compilation, local documentation
+links and whitespace checks passed. Docker was unavailable locally.
+
+On the six-exercise synthetic SQLite preview, plan preparation used 15 queries
+in 53.339 ms. The first prepared evaluation used 31 queries in 357.698 ms.
+An equivalent warm evaluation used zero queries in 0.464 ms. The cold direct
+route used 46 queries in 408.939 ms. The SQL probe and database fingerprint
+verified read-only operation.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |

@@ -66,6 +66,24 @@ def unrelated_assignment(source, upcoming):
     )
 
 
+def unrelated_deload(source, upcoming):
+    if unrelated_assignment(source, upcoming):
+        return True
+    earlier, active = source.position, upcoming.position
+    # Distinct known lineages in different workout positions remain distinct
+    # across revisions. Different positions alone could be an administrative move.
+    return bool(
+        _plan_identity(earlier) is not None
+        and _plan_identity(active) is not None
+        and earlier.history_key
+        and active.history_key
+        and earlier.history_key != active.history_key
+        and earlier.workout_position is not None
+        and active.workout_position is not None
+        and earlier.workout_position != active.workout_position
+    )
+
+
 def configured_phase(upcoming):
     if upcoming.block is None or _plan_identity(upcoming.position) is None:
         return None
