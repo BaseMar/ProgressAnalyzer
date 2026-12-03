@@ -1,12 +1,14 @@
 """Progress first, with a separate, visible home for copying the next workout."""
 
 import logging
+from dataclasses import replace
 from datetime import date, timedelta
 
 import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 
 from metrics.recorded_progress import compute_recorded_progress
+from metrics.training_insights import compute_training_insights
 from ui.loading_view import loading_screen
 from ui.next_workout_view import NextWorkoutView
 from ui.training_insights_view import render_training_insights
@@ -77,6 +79,7 @@ class OverviewView:
             context = self.dm.prepare_plan_context(
                 plan_id, start, preview_end, as_of=as_of, versions=versions
             )
+            versions = context.versions
             history = context.history
         except SQLAlchemyError:
             logger.exception("Unable to load current plan overview")
@@ -84,9 +87,32 @@ class OverviewView:
                 "The plan overview could not be loaded. Your recorded sessions remain available in History."
             )
             return None, ()
-        NextWorkoutView(self.dm, self.names).render(
+        preview = NextWorkoutView(self.dm, self.names).render(
             plan_id, versions, context=context, history=history, as_of=as_of
         )
+        if preview is not None and any(item.goals for item in preview.recommendation.exercises):
+            report = compute_training_insights(
+                history,
+                as_of=as_of,
+                start=start,
+                preview=preview,
+                settings_by_version={
+                    version.version_id: version.draft.progression for version in versions
+                },
+            )
+            targets = tuple(item for item in report.annotations if item.recommendation is not None)
+            if targets:
+                with st.expander("Training Insights"):
+                    render_training_insights(
+                        replace(
+                            report,
+                            annotations=targets,
+                            highlighted_annotations=tuple(
+                                item for item in report.highlighted_annotations if item in targets
+                            ),
+                        ),
+                        self.names,
+                    )
         return plan_id, versions
 
     def _render_progress(self, start, as_of):

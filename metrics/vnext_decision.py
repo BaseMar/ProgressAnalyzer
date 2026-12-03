@@ -821,6 +821,9 @@ def _secondary(analysis, ordinary, phase, primary, targets):
         if item.reference_body_mass_kg is not None:
             findings.append(("body_mass_conditional", item.slot, item.decision.evidence))
     notices = []
+    historical_deloads = {
+        item.evidence.event.source for item in analysis.performance.history.deload_observations
+    }
     unique = dict.fromkeys((str(code), number, _evidence(refs)) for code, number, refs in findings)
     for code, number, refs in sorted(
         unique,
@@ -833,8 +836,15 @@ def _secondary(analysis, ordinary, phase, primary, targets):
     ):
         if code not in MESSAGES or (code == primary.reason_code and refs == primary.evidence):
             continue
+        message = reason_text(code)
+        if (
+            code == "target_reserve_missing"
+            and refs.executions
+            and historical_deloads.issuperset(refs.executions)
+        ):
+            message = "The target reserve for this historical deload could not be verified."
         text = f"Set {number}. " if number is not None else ""
-        notices.append(Notice(code, text + reason_text(code), refs))
+        notices.append(Notice(code, text + message, refs))
     return restrictions, tuple(notices)
 
 

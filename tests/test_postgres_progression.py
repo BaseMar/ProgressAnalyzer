@@ -38,7 +38,6 @@ from db.plan_adherence import (
     save_exercise_match,
 )
 from db.plan_schedule import assign_scheduled_session, load_scheduled_workouts
-from db.progression import load_workout_recommendations
 from db.set_classifications import classifications
 from db.training_plans import load_training_plan_version, save_training_plan
 from metrics.plan_performance import compute_plan_performance
@@ -50,6 +49,7 @@ from models.training_plan import (
     TrainingDay,
     TrainingPlanDraft,
 )
+from scripts.legacy_recommendations import load_legacy_workout_recommendations
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_POSTGRES_URL"),
@@ -210,7 +210,7 @@ def log(engine, saved, sid, day, values=(10, 10, 10), *, actual_id=1, weight=60.
 
 def recommend(engine, saved, day, **options):
     slot = load_scheduled_workouts(engine, saved.plan_id, day, day)[0]
-    return load_workout_recommendations(
+    return load_legacy_workout_recommendations(
         engine, saved.plan_id, slot.day_id, day, as_of=day, **options
     )
 

@@ -16,7 +16,7 @@ from db.plan_adherence import (
 from db.plan_schedule import assign_scheduled_session, load_scheduled_workouts
 from db.progression import load_workout_recommendations
 from db.set_classifications import classifications
-from db.set_loads import save_session_set_loads
+from db.set_loads import insert_set_load, save_session_set_loads
 from db.training_plans import save_training_plan
 from metrics.utils.recommendation_text import goal_summary
 from models.progression import ExerciseRecommendation, SetGoal
@@ -96,6 +96,8 @@ def seed(
                         for number in (1, 2, 3)
                     ],
                 )
+            for number in (1, 2, 3):
+                insert_set_load(connection, sid * 10 + number, SetLoad("external", 60))
     slots = load_scheduled_workouts(engine, plan.plan_id, date(2026, 5, 11), NEXT)
     for sid, slot in zip((2, 3), slots):
         assign_scheduled_session(engine, slot.day_id, slot.scheduled_date, sid)
@@ -177,8 +179,11 @@ def test_deload_and_return_render_as_different_decisions(schedule_data):
 @pytest.mark.parametrize(
     "options, text_expected",
     [
-        ({"planned": replace(PLAN, target_rir=None)}, "Set target RIR"),
-        ({"planned": replace(PLAN, weight_increment=None)}, "Set the available weight step"),
+        ({"planned": replace(PLAN, target_rir=None)}, "does not establish a target reserve"),
+        (
+            {"planned": replace(PLAN, weight_increment=None)},
+            "verified external-weight increment is unavailable",
+        ),
     ],
 )
 def test_missing_data_preserves_recorded_goals_and_explains_what_blocks_increases(
@@ -200,7 +205,8 @@ def test_missing_source_rir_keeps_recorded_starting_loads_without_increasing_the
     app = start_app(engine, plan)
     html = exercise_html(app)
     assert "Repeat result" in html and "3 × 10 reps · 60 kg" in html
-    assert "complete RIR before increasing" in html
+    assert "actual reserve was not recorded" in html
+    assert "Provisional" in html
     assert "62.5 kg" not in html
     assert "Choose starting loads" not in [e.label for e in app.expander]
 
@@ -238,7 +244,8 @@ def test_not_started_block_explains_date_and_offers_later_workouts(schedule_data
     app.selectbox(key=f"next_workout_{plan.plan_id}").select(f"{next_slot.day_id}:2026-06-01").run()
     assert not app.exception
     assert "Starting loads needed" in exercise_html(app)
-    assert "No comparable ordinary baseline in this block" in exercise_html(app)
+    assert "Target: Starting loads needed." in app.code[0].value
+    assert "Increase load" not in exercise_html(app)
 
 
 def test_confirmed_alternative_uses_own_history_step_and_resets_for_another_date(schedule_data):
@@ -251,7 +258,7 @@ def test_confirmed_alternative_uses_own_history_step_and_resets_for_another_date
     assert not app.exception
     assert "Machine Chest Press" in exercise_html(app)
     assert "Instead of Barbell Bench Press" in exercise_html(app)
-    assert "Set a positive weight step" in exercise_html(app)
+    assert "verified external-weight increment is unavailable" in exercise_html(app)
     step = next(item for item in app.number_input if "Weight step" in item.label)
     step.set_value(5.0).run()
     assert not app.exception
@@ -384,31 +391,34 @@ def test_partial_assisted_target_matches_copy_preview_and_clipboard(schedule_dat
     engine = schedule_data[0]
     plan = seed(schedule_data, planned=replace(PLAN, set_count=2), progression=False)
     with engine.begin() as connection:
-        connection.execute(actual_sets.delete().where(actual_sets.c.set_id.in_((23, 32, 33))))
+        connection.execute(actual_sets.delete().where(actual_sets.c.set_id.in_((23, 33))))
         connection.execute(
             actual_sets.update().where(actual_sets.c.set_id == 31).values(weight=0, repetitions=9)
         )
+        # A present, explicitly assigned but unusable second slot does not erase
+        # the supported first slot. A missing row would leave attribution unknown.
+        connection.execute(actual_sets.update().where(actual_sets.c.set_id == 32).values(weight=-5))
     save_session_set_loads(engine, 3, {31: SetLoad("assisted_bodyweight", 0, 80, 20)})
     clipboard = []
     monkeypatch.setattr("ui.utils.copy_workout._COPY", lambda *, data, key: clipboard.append(data))
     app = start_app(engine, plan)
     card, note = exercise_html(app), app.code[0].value
     assert "bodyweight + 0 kg · assistance 20 kg" in card
-    assert "9 reps" in card and "6–10 reps" in card and "choose load" in card
-    assert "S1: bodyweight + 0 kg · assistance 20 kg × 9 reps · S2: choose load × 6–10 reps" in note
-    assert "Plan:" not in note
+    assert "9 reps" in card and "6–10 reps" in card and "Unavailable" in card
+    assert "S1: bodyweight + 0 kg · assistance 20 kg × 9 reps · S2: Unavailable" in note
+    assert "Plan: 2 sets, 6–10 reps; RIR: 2" in note
     assert note.splitlines()[-3:] == ["Assistance (kg):", "Result:", "RIR:"]
     assert clipboard == [{"text": note + "\n"}]
 
 
 @pytest.mark.parametrize(
-    ("omitted", "guidance"),
+    ("omitted", "label", "guidance"),
     [
-        (False, "Correct the recorded load or RIR in History."),
-        (True, "The latest relevant workout is missing the working sets needed for this target."),
+        (False, "Unavailable", "The recorded loading values are invalid."),
+        (True, "Starting loads needed", "The latest relevant workout omitted this exercise."),
     ],
 )
-def test_unavailable_evidence_keeps_plan_separate_in_note(schedule_data, omitted, guidance):
+def test_unavailable_evidence_keeps_plan_separate_in_note(schedule_data, omitted, label, guidance):
     engine = schedule_data[0]
     plan = seed(schedule_data, progression=False)
     with engine.begin() as connection:
@@ -425,11 +435,11 @@ def test_unavailable_evidence_keeps_plan_separate_in_note(schedule_data, omitted
             )
     app = start_app(engine, plan)
     card, note = exercise_html(app), app.code[0].value
-    assert "Unavailable" in card and guidance in card
+    assert label in card and guidance in card
     assert "Plan: 3 sets, 6–10 reps; RIR: 2" in note
-    assert "Target: Unavailable. " + guidance in note
+    assert f"Target: {label}. {guidance}" in note
     assert note.splitlines()[-2:] == ["Result:", "RIR:"]
-    assert not any(e.label == "Choose starting loads" for e in app.expander)
+    assert any(e.label == "Choose starting loads" for e in app.expander) == omitted
 
 
 def test_timed_floor_keeps_targets_and_explains_plan_minimum(schedule_data):
@@ -446,31 +456,34 @@ def test_timed_floor_keeps_targets_and_explains_plan_minimum(schedule_data):
                 .where(actual_sets.c.set_number == set_number)
                 .values(repetitions=0, duration_seconds=seconds, weight=5, rir=None)
             )
+        connection.execute(
+            actual_sets.update().where(actual_sets.c.set_id == 21).values(duration_seconds=30)
+        )
     slot = load_scheduled_workouts(engine, plan.plan_id, NEXT, NEXT)[0]
     result = load_workout_recommendations(engine, plan.plan_id, slot.day_id, NEXT, as_of=AS_OF)
     item = result.exercises[0]
     assert (item.action, item.reason_code, item.evidence_session_ids) == (
         "maintain",
-        "time_below_range",
+        "supported_recorded_maintenance",
         (3,),
     )
     assert [(g.minimum, g.maximum, g.weight, g.unit) for g in item.goals] == [
-        (30, 30, 5, "seconds"),
+        (20, 20, 5, "seconds"),
         (45, 45, 5, "seconds"),
     ]
     assert item.target_rir is None
     app = start_app(engine, plan)
     card, note = exercise_html(app), app.code[0].value
-    assert "Plan minimum" in card and "Repeat result" not in card
-    assert "Target: 5 kg · 30 / 45 s" in note
-    assert item.reason in card and item.reason in note
+    assert "Set 1 · Provisional" in card and "20 s" in card
+    assert "Target: S1: 5 kg × 20 s (provisional) · S2: 5 kg × 45 s" in note
+    assert "Plan: 2 sets, 30–60 s" in note
     assert "RIR" not in card and "RIR" not in next(
         line for line in note.splitlines() if line.startswith("Target:")
     )
 
 
 @pytest.mark.parametrize("unit", ["reps", "seconds"])
-def test_deload_unavailable_without_baseline_only_allows_setup_on_return(schedule_data, unit):
+def test_deload_and_unresolved_return_do_not_authorize_ordinary_setup(schedule_data, unit):
     engine, _, source, _ = schedule_data
     planned = PLAN
     if unit == "seconds":
@@ -497,9 +510,9 @@ def test_deload_unavailable_without_baseline_only_allows_setup_on_return(schedul
     slot = load_scheduled_workouts(engine, plan.plan_id, after, after)[0]
     app.selectbox(key=f"next_workout_{plan.plan_id}").select(f"{slot.day_id}:{after}").run()
     assert not app.exception
-    assert "Starting loads needed" in exercise_html(app)
+    assert "Unavailable" in exercise_html(app)
     assert "Plan:" in app.code[0].value
-    assert any(e.label == "Choose starting loads" for e in app.expander)
+    assert not any(e.label == "Choose starting loads" for e in app.expander)
 
 
 def test_historical_analytics_has_no_duplicate_next_workout(schedule_data):

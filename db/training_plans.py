@@ -367,6 +367,13 @@ def load_training_plan_versions(engine, plan_id: int) -> list[TrainingPlanVersio
 
 
 @read_cached
+def load_plan_creation_time(engine, plan_id: int):
+    """Return the identity timestamp of the plan rather than a version."""
+    with engine.connect() as connection:
+        return connection.scalar(select(plans.c.created_at).where(plans.c.plan_id == plan_id))
+
+
+@read_cached
 def _latest_plan_rows(engine):
     latest = (
         select(

@@ -4,6 +4,7 @@ from fractions import Fraction
 
 import pytest
 
+from metrics.vnext_decision import resolve_exercise
 from metrics.vnext_history import select_history
 from metrics.vnext_history_assessment import analyze_set_history
 from metrics.vnext_ordinary_proposals import propose_ordinary_progression
@@ -230,6 +231,96 @@ def test_unrelated_absence_cannot_be_an_ordinary_omission():
     other_position = replace(POSITION, plan_id=15, history_key="elsewhere")
     unrelated = omission(2, 10, sample(2, 32, position=other_position).context)
     assert offer(actual, unrelated).source.observation.evidence.event == actual
+
+
+@pytest.mark.parametrize(
+    ("day", "phase", "other_day", "action", "weight", "unverified_reason"),
+    [
+        pytest.param(
+            38,
+            ScheduledPhase.DELOAD,
+            34,
+            Action.DELOAD,
+            40,
+            "ordinary_source_cycle_unverified",
+            id="deload",
+        ),
+        pytest.param(
+            42,
+            ScheduledPhase.NORMAL,
+            34,
+            Action.ESTABLISH_BASELINE,
+            60,
+            "ordinary_source_cycle_unverified",
+            id="before-return-boundary",
+        ),
+        pytest.param(
+            43,
+            ScheduledPhase.NORMAL,
+            42,
+            Action.ESTABLISH_BASELINE,
+            60,
+            "ordinary_return_baseline_unestablished",
+            id="after-return-boundary",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("version", "history_key"),
+    [
+        pytest.param(1, "different-workout", id="unrelated-v1"),
+        pytest.param(2, "different-workout", id="unrelated-v2"),
+        pytest.param(1, None, id="unknown-lineage-v1"),
+    ],
+)
+def test_phase_evidence_distinguishes_unrelated_workouts_across_revisions(
+    day, phase, other_day, action, weight, unverified_reason, version, history_key
+):
+    own_position = replace(POSITION, version_id=1, day_id=1, plan_exercise_id=1)
+    own = sample(1, 30, position=own_position)
+    other = sample(
+        2,
+        other_day,
+        position=replace(
+            own_position,
+            version_id=version,
+            day_id=2,
+            workout_position=2,
+            plan_exercise_id=2,
+            exercise_position=2,
+            history_key=history_key,
+            preceding_exercise_ids=(22,),
+        ),
+    )
+    upcoming = target(day, phase)
+    control = resolve_exercise(history(own, context=upcoming))
+    result = resolve_exercise(history(own, other, context=upcoming))
+
+    assert control.primary.action is action
+    assert control.phase_evidence.source == own.source
+    assert [entry.goal.weight for entry in control.targets] == [weight, weight]
+    if history_key is None:
+        assert result.primary.action is Action.MANUAL_REVIEW
+        assert result.primary.reason_code == unverified_reason
+        assert result.primary.evidence.executions == (other.source,)
+        assert all(entry.goal is None for entry in result.targets)
+    else:
+        assert result.primary == control.primary
+        assert result.targets == control.targets
+        assert result.phase_evidence == control.phase_evidence
+        assert result.primary.evidence.executions == (own.source,)
+        assert [set_ids(entry.decision.evidence) for entry in result.targets] == [[11], [12]]
+
+
+def test_fresh_baseline_retains_same_lineage_when_workout_position_moves():
+    own_position = replace(POSITION, version_id=1, day_id=9, workout_position=2, plan_exercise_id=7)
+    own = sample(1, 42, position=own_position)
+
+    result = offer(own, context=target(43, ScheduledPhase.NORMAL))
+
+    assert result.fresh_baseline.executions == (own.source,)
+    assert set_ids(result.fresh_baseline) == [11, 12]
+    assert not result.requires_ordinary_return
 
 
 @pytest.mark.parametrize(("start", "selected"), [(time(18), 2), (time(8), None), (None, None)])
@@ -487,13 +578,40 @@ def test_moved_early_deload_carries_its_current_cycle_identity():
     assert result.requires_ordinary_return and weights(result) == (60, 60)
 
 
-def test_unrelated_deload_stays_visible_without_controlling_ordinary_scope():
-    unrelated = deload(2, 30, scheduled=37, position=replace(POSITION, plan_id=9))
+@pytest.mark.parametrize(
+    "other_position",
+    [
+        replace(POSITION, plan_id=9),
+        replace(
+            POSITION,
+            version_id=POSITION.version_id + 1,
+            day_id=POSITION.day_id + 1,
+            workout_position=POSITION.workout_position + 1,
+            history_key="independent-workout",
+        ),
+    ],
+)
+def test_unrelated_deload_stays_visible_without_controlling_ordinary_scope(other_position):
+    unrelated = deload(2, 30, scheduled=37, position=other_position)
     ordinary = sample(1, 28, rir=3)
     analysis = history(ordinary, unrelated, context=target(31, ScheduledPhase.NORMAL))
     assert propose_phase_progression(analysis).kind is PhaseProposalKind.NONE
     assert analysis.performance.history.days[-1].observations[0].evidence.event == unrelated
     assert propose_ordinary_progression(analysis).change.action is Action.INCREASE_REPS
+
+
+def test_changed_workout_position_without_lineage_cannot_rule_out_a_relevant_deload():
+    unknown_position = replace(
+        POSITION,
+        version_id=POSITION.version_id + 1,
+        day_id=POSITION.day_id + 1,
+        workout_position=POSITION.workout_position + 1,
+        history_key=None,
+    )
+    suspect = deload(2, 30, scheduled=37, position=unknown_position)
+    result = offer(sample(1, 28, rir=3), suspect, context=target(31, ScheduledPhase.NORMAL))
+    assert result.boundary.unverified_deloads.executions == (suspect.source,)
+    assert "deload_boundary_unverified" in codes(result) and not result.targets
 
 
 def test_retained_deload_without_its_original_block_cannot_prove_return_boundary():

@@ -3,9 +3,13 @@
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-RULES_VERSION = "double-progression-2026-11-v3"
+if TYPE_CHECKING:
+    from models.progression_vnext.recommendation import ExerciseDecision
+
+LEGACY_RULES_VERSION = "double-progression-2026-11-v3"
+RULES_VERSION = "history-driven-2026-12-vnext"
 MANUAL_START_REASONS = frozenset(
     {"no_history", "no_normal_baseline", "manual_start", "changed_set_count", "history_gap"}
 )
@@ -19,6 +23,10 @@ RecommendationAction = Literal[
     "maintain",
     "deload",
     "insufficient_data",
+    "reduce_assistance",
+    "increase_assistance",
+    "establish_baseline",
+    "manual_review",
 ]
 
 
@@ -117,12 +125,55 @@ class ExerciseRecommendation:
     evidence_dates: tuple[date, ...] = ()
     evidence_workouts: tuple[str, ...] = ()
     notices: tuple[str, ...] = ()
-    rules_version: str = RULES_VERSION
+    rules_version: str = LEGACY_RULES_VERSION
     target_rir_max: int | None = None
+    decision: "ExerciseDecision | None" = None
+    required_set_count: int | None = None
+
+    def __post_init__(self):
+        if self.decision is None:
+            return
+        decision = self.decision
+        context = decision.context
+        primary = decision.primary
+        evidence = primary.evidence.executions
+        reserves = {item.reserve for item in decision.targets if item.goal is not None}
+        reserve = next(iter(reserves)) if len(reserves) == 1 else None
+        # Compatibility fields are a projection. Changes to an active result
+        # must be made to its authoritative internal decision.
+        for field, value in (
+            ("plan_exercise_id", context.position.plan_exercise_id),
+            ("planned_exercise_id", context.planned_exercise_id),
+            ("actual_exercise_id", context.actual_exercise_id),
+            ("scheduled_date", context.scheduled_date),
+            ("action", primary.action.value),
+            ("goals", tuple(item.goal for item in decision.targets if item.goal is not None)),
+            ("target_rir", reserve.minimum if reserve is not None else None),
+            ("target_rir_max", reserve.maximum if reserve is not None else None),
+            ("reason_code", primary.reason_code),
+            ("reason", primary.explanation),
+            (
+                "evidence_session_ids",
+                tuple(dict.fromkeys(source.session_id for source in evidence)),
+            ),
+            ("evidence_dates", tuple(dict.fromkeys(source.performed_on for source in evidence))),
+            ("notices", tuple(note.explanation for note in decision.notices)),
+            ("required_set_count", len(decision.targets)),
+            ("rules_version", RULES_VERSION),
+        ):
+            object.__setattr__(self, field, value)
+
+    @property
+    def required_goals(self) -> tuple[SetGoal | None, ...]:
+        if self.decision is not None:
+            return tuple(item.goal for item in self.decision.targets)
+        if self.required_set_count is not None and not self.goals:
+            return (None,) * self.required_set_count
+        return self.goals
 
 
 @dataclass(frozen=True)
 class WorkoutRecommendation:
     block: TrainingBlockPhase
     exercises: tuple[ExerciseRecommendation, ...]
-    rules_version: str = RULES_VERSION
+    rules_version: str = LEGACY_RULES_VERSION

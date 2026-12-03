@@ -675,6 +675,159 @@ suite passed 1,604 tests with 58 PostgreSQL-only skips. With disposable
 PostgreSQL 17.12 and psycopg2, the full suite passed 1,662 tests with zero
 skips. Ruff, formatting, documentation links and diff checks passed.
 
+### Phase 4.11 feature-branch integration
+
+The Phase 4.10 workflow passed on
+`4647507bf9e7c893c77d9b9cb52db277c7968d37`. Both Python jobs passed 1,662
+tests with zero skips, and Docker Compose acceptance passed.
+[GitHub Actions run 46963757944](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/46963757944)
+
+The feature branch switches the public rules identity to
+`history-driven-2026-12-vnext`. [The recommendation service](../services/recommendations.py)
+shares one evaluation path across direct, prepared and ordinary-only callers.
+It revalidates the selected plan, version and occurrence, builds each
+`UpcomingContext` with the original plan creation identity, saved block,
+exercise lineage, order, working prescription and both dates, then runs the
+[raw history reader](../db/vnext_history.py), history selection, set measurement,
+historical assessment and decision resolver. Linked and retained source context
+stays distinct from the upcoming context. Malformed raw sets reach the analyzer
+even if they cannot be mapped in the alternative-selection snapshot. A deload
+with known distinct lineage in another workout remains visible without blocking
+the current workout's return across plan versions. Missing lineage still requires
+conservative review.
+
+The configured external or added-weight increment and an explicitly entered
+replacement increment are the available equipment inputs. The application has
+no verified assistance increment, available setting inventories, incidental
+programming intent, deload reserve override or manual setting-change provenance.
+Rules that need those inputs remain limited. Custom active policy uses
+`VNextPolicy`. Explicit legacy policy arguments are rejected.
+
+[The public exercise wrapper](../models/progression.py) carries the immutable
+decision and ordered nullable required goals. The existing compact goals
+projection contains supported goals. Next Workout, Copy Workout and Training
+Insights use the accepted preview. The TXT parser still reads only performed
+fields. Copy Workout is unavailable for an exercise with multiple load
+conventions because the format applies one convention per exercise block.
+
+Complete ordinary starting loads retain their existing JSON format and atomic
+upsert. Verified leading positions with compatible legacy no-history keys can
+read saved starts when the save timestamp follows creation of their uniquely
+identified plan. Shared lineage, reused IDs and unverified preceding exercise
+context require re-selection. New keys record material context and equipment.
+Partial previews are in-memory only. They validate a fresh decision before merging
+eligible unresolved slots and invalidate on source corrections even when a set
+keeps its ID. Severe, critical and phase restrictions continue to apply.
+
+The existing read scope caches equivalent inputs. Prepared selection is checked
+again before evaluation. Explicit refresh and caller-owned transaction adapters
+use isolated read scopes. Related writes retain the existing cache invalidation
+mechanisms. The adapter shares connections and batch-reads sets for each selected
+exercise. Cold work grows with the number of exercises and distinct evidence
+scopes. Evaluation, formatting and preview produce no stored recommendations.
+
+The frozen v3 fixture continues to use the explicit
+[legacy comparison route](../scripts/legacy_recommendations.py). Application
+routes use vNext exclusively. Run
+`python -m scripts.compare_recommendations --output phase411-comparison.json`
+against synthetic records for both results, per-slot evidence and candidate
+SD01–SD09 tags. Use `--benchmark` for the read-only counts and timings. Category
+tags help review the concrete changes. Phase 4.12 still owns classification and
+approval of every changed output and the release gate.
+
+The synthetic comparison records 48 changed exercise decisions across eight
+scenarios. Controlled ordinary examples include the one-ceiling hold, a
+reserve-backed repetition increase, persistent-regression reduction, persistent
+plateau, a provisional 20-second hold and weighted-bodyweight progression.
+The historical workload also includes unresolved unlinked occurrences,
+unverified return baselines and outside-gap phase sources. Two independent
+captures were byte-identical. Every row has at least one candidate category.
+The fixture does not exercise verified incidental equipment programming.
+
+Validation used Python 3.12.2 in a committed-code export with the scoped
+changes overlaid. The SQLite-only suite passed 1,634 tests with 84
+PostgreSQL-only skips. The full suite with disposable PostgreSQL 17.12 passed
+1,718 tests with zero skips. All 53 integration cases passed when both database
+backends were enabled. The focused vNext suite passed 703 tests with 35
+PostgreSQL-only skips, and the 10 frozen baseline tests passed unchanged.
+Ruff lint, formatting of all 258 Python files, compilation, local documentation
+links and whitespace checks passed. Docker was unavailable locally.
+
+On the six-exercise synthetic SQLite preview, plan preparation used 15 queries
+in 53.339 ms. The first prepared evaluation used 31 queries in 357.698 ms.
+An equivalent warm evaluation used zero queries in 0.464 ms. The cold direct
+route used 46 queries in 408.939 ms. The SQL probe and database fingerprint
+verified read-only operation.
+
+### Phase 4.12 SD02 engine-level validation
+
+The [SD02 regression test](../tests/test_vnext_engine_integration.py) uses the
+same two linked synthetic executions for v3 and all three vNext runs. Each
+execution records external loads of 60/55/55 kg for 12 repetitions per set at
+RIR 2. The prescription is 3 sets of 8–12 reps at RIR 2 with a verified 2.5 kg
+increment. The vNext engine receives explicit intent for the incidental and
+deliberate back-off runs. The application service supplies unknown intent, and
+its result matches the unknown control.
+
+| Synthetic vNext intent | v3 action and ordered targets | vNext action and ordered targets |
+| --- | --- | --- |
+| Incidental (engine-level) | `equalize_weight` · 60 kg × 12, 60 kg × 8, 60 kg × 8 | `equalize_weight` · 60 kg × 12, 57.5 kg × 8, 55 kg × 12 |
+| Deliberate back-off (engine-level) | `equalize_weight` · 60 kg × 12, 60 kg × 8, 60 kg × 8 | `maintain` · 60 kg × 12, 55 kg × 12, 55 kg × 12 |
+| Unknown (matches the application service) | `equalize_weight` · 60 kg × 12, 60 kg × 8, 60 kg × 8 | `maintain` · 60 kg × 12, 55 kg × 12, 55 kg × 12 |
+
+Both engines retain target RIR 2. v3 gives `equalize_loads` and cites session
+2 (9 November 2026) in all cases. With incidental intent, vNext gives
+`incidental_external_load_equalization` with confirmation from session 1,
+occurrence 11, sets 101–103 (2 November), and session 2, occurrence 21, sets
+201–203 (9 November). The changed second slot cites sets 102 and 202.
+Unchanged slots cite sets 201 and 203. In the deliberate and unknown cases,
+vNext gives `supported_recorded_maintenance` and cites sets 201–203. The proposal
+stage records `incidental_mixed_load_intent_unverified` against all six sets.
+These results support [§3.4 and C17](progression-policy-vnext.md#34-external-load-progression-and-equalization).
+Owner approval of the concrete release differences remains a separate gate.
+
+### Phase 4.12 paired SD08 and SD09 validation
+
+The [integration tests](../tests/test_vnext_engine_integration.py) use linked,
+explicitly working sets with verified external-load settings. Each comparison
+evaluates the same records through the active and explicit legacy routes.
+These cases supplement the original eight-scenario capture.
+
+| Case and preview date | v3 result | vNext result and evidence |
+| --- | --- | --- |
+| SD08 · 9 November 2026 · only set count changes from three to four | `maintain` / `changed_set_count`. 60 kg × 12/10/8 at RIR 2, then a legacy 8–12 rep entry at unknown weight. Cites S1 (2 November). | `establish_baseline` / `adapted_prescription_baseline`. 60 kg × 12/10/8 at RIR 2, each Provisional / Low with its own source from S1/O11, sets 101/102/103 respectively. Slot 4 is unavailable, Manual / Low, with `new_required_set` and no recorded set reference. |
+| SD09 · 7 December 2026 · configured deload after two ordinary ceiling sessions | `deload` / `scheduled_deload`. 40 kg × 12/12 at RIR 3–4. Cites the latest ordinary execution S2 (30 November). | `deload` / `supported_deload_source`. The same targets and reserve, with a weight reduction of exactly one third. Cites S2/O21, sets 201/202. |
+| SD09 · 14 December · first ordinary return after the performed deload | `maintain` / `resume_after_deload`. 60 kg × 12/12 at RIR 2, citing S2. | `establish_baseline` / `first_ordinary_baseline`. The same quantities, weights and reserve, Provisional / Low, from sets 201/202. The boundary cites the performed deload S3/O31 (7 December). The return preview supplies no fresh performed baseline. |
+| SD09 · 21 December · after one ordinary ceiling execution on 14 December | `increase_weight` / `upper_range_confirmed`. 62.5 kg × 8/8 at RIR 2, citing S4. | `maintain` / `supported_recorded_maintenance`. 60 kg × 12/12 at RIR 2 from S4/O41, sets 401/402. The ordinary confirmation window contains only S4. The pre-deload ceiling records and S3 remain available in history. S3 remains phase-boundary evidence. |
+
+These target outcomes follow [§3.7](progression-policy-vnext.md#37-prescription-changes-gaps-and-missing-data)
+and [§3.10](progression-policy-vnext.md#310-deload-and-return). The first-return
+result keeps its `target_reserve_missing` notices and exact evidence for
+performed deload sets 301 and 302. Because both notices cite verified historical
+deload sources, Next Workout says, “The target reserve for this historical
+deload could not be verified.” The ordinary missing-target wording still reads,
+“The prescription does not establish a target reserve.” The return targets
+retain RIR 2 from the ordinary source. The notice follow-up changed only
+these two explanation strings in the paired comparison. The original
+eight-scenario capture remained byte-identical.
+
+Validation in an isolated export used SQLite and disposable PostgreSQL 17.12.
+The new pairs passed four cases across both backends. The broader focused
+suite passed 669 tests, the cache and provenance suite passed 42, and all 10
+frozen v3 baseline checks passed. The original eight-scenario comparison still
+matched the cross-version-fix capture byte for byte.
+
+The six-exercise synthetic SQLite benchmark reported 15 queries / 90.508 ms
+to prepare, 31 / 356.731 ms for the first prepared evaluation, 0 / 0.452 ms
+for an equivalent warm evaluation, and 46 / 508.573 ms for a cold direct
+evaluation. The read-only probe enforced read-only SQL and the protected-table
+fingerprints matched. On a separate one-exercise fixture in one read scope,
+correcting source set 101 from 10 to 11 reps changed the held prepared target
+from 11 to 12 reps after commit (20 queries). The direct route agreed. A
+subsequent rolled-back correction left the target at 12 reps (20 queries).
+All targets retained source set 101 and read evaluations left the
+database fingerprints unchanged.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -771,15 +924,15 @@ to affected assertions and confirm that every invariant stays covered.
 
 | Difference ID | Existing behavior to retain as old-version evidence | Intended future outcome and rule | Status |
 | --- | --- | --- | --- |
-| [SD01](progression-policy-vnext.md#34-external-load-progression-and-equalization) | `test_one_complete_top_execution_is_sufficient` and frozen `ordinary_increase` advance after one ceiling. | One ceiling alone cannot increase common load. Two qualifying complete executions supply both evidence IDs. 3.4/3.11. | Approved category. Verification pending. |
-| [SD02](progression-policy-vnext.md#34-external-load-progression-and-equalization) | `test_accepted_progression_matrix` equalizes several lighter sets and/or several steps. | One eligible lighter set, one step, two confirmations, only explicitly established incidental differences with a non-ascending sequence. 3.4/C17. | Approved category. Verification pending. |
-| [SD03](progression-policy-vnext.md#33-repetition-progression) | `test_first_set_below_ceiling_gets_the_additional_rep` and full-branch reserve tests use one execution at target; `rir_below_target` can block the whole exercise. | New reserve and continuity rules pick only one eligible set. A different low or missing-RIR set has a limited restriction. 3.2/3.3/3.11. | Approved category. Verification pending. |
-| [SD04](progression-policy-vnext.md#35-regression-and-repeated-failure) | `test_first_failure_at_minimum_reduces_only_that_set` reduces after a single failure. | Use persistent median and repeated minimum gate, with severe/manual and poor-start rules higher priority. 3.5/C09–C12. | Approved category. Verification pending. |
-| [SD05](progression-policy-vnext.md#36-plateau) | Four flat executions may produce only a repetition plateau notice. | Per-set and exercise-level plateau, exact span and threshold, no regression masquerading as plateau, persistent restriction affects progression. 3.6. | Approved category. Verification pending. |
-| [SD06](progression-policy-vnext.md#39-timed-work) | Timed floor clamps 20 s to 30 s, time increases after one result, ceiling remains manual. | Provisional 20 s, three comparable durations and bounded increment, conditional time-load progression. 3.9. | Approved category. Verification pending. |
-| [SD07](progression-policy-vnext.md#38-bodyweight-and-assisted-exercises) | Assisted/bodyweight load changes and timed/assisted deloads are manual. | Availability-aware assisted/added-load proposals, separate quantity deloads and maintained manual outcomes for unsupported settings. 3.8/3.10. | Approved category. Verification pending. |
-| [SD08](progression-policy-vnext.md#37-prescription-changes-gaps-and-missing-data) | Changed counts and empty history may use aggregate ranges, missing position may be compacted, unknown phase can support ordinary increase. | Maintain source attribution, provisional adaptation and explicit unavailable/manual gates, with genuinely unknown phase as reference and reliably established unconfigured work eligible as ordinary. 3.1/3.7/C04/C05/C24. | Approved category. Verification pending. |
-| [SD09](progression-policy-vnext.md#310-deload-and-return) | Return can use recorded ordinary targets with no severe regression assessment. | Keep compatible ordinary settings only when the current evidence and safety checks allow it. Reset confirmations and prevent deload leakage. 3.10/C21. | Approved category. Verification pending. |
+| [SD01](progression-policy-vnext.md#34-external-load-progression-and-equalization) | `test_one_complete_top_execution_is_sufficient` and frozen `ordinary_increase` advance after one ceiling. | One ceiling alone cannot increase common load. Two qualifying complete executions supply both evidence IDs. 3.4/3.11. | Paired `verified_ordinary` position 1 holds 60 kg × 12/12 after one ceiling, while v3 advances to 62.5 kg × 8/8. [vNext-only complete-load and evidence assertions](../tests/test_vnext_decision.py) cover two dates and per-slot confirmations. |
+| [SD02](progression-policy-vnext.md#34-external-load-progression-and-equalization) | `test_accepted_progression_matrix` equalizes several lighter sets and/or several steps. | One eligible lighter set, one step, two confirmations, only explicitly established incidental differences with a non-ascending sequence. 3.4/C17. | [Engine-level evidence](#phase-412-sd02-engine-level-validation) supports all three intent cases. Owner release review pending. |
+| [SD03](progression-policy-vnext.md#33-repetition-progression) | `test_first_set_below_ceiling_gets_the_additional_rep` and full-branch reserve tests use one execution at target; `rir_below_target` can block the whole exercise. | New reserve and continuity rules pick only one eligible set. A different low or missing-RIR set has a limited restriction. 3.2/3.3/3.11. | Paired `verified_ordinary` position 2 agrees on 60 kg × 11/10, with vNext citing extra reserve. [vNext-only repetition assertions](../tests/test_vnext_ordinary_proposals.py) cover three exact-reserve dates, missing reserve, corroboration and the controlled below-floor path. |
+| [SD04](progression-policy-vnext.md#35-regression-and-repeated-failure) | `test_first_failure_at_minimum_reduces_only_that_set` reduces after a single failure. | Use persistent median and repeated minimum gate, with severe/manual and poor-start rules higher priority. 3.5/C09–C12. | Paired `verified_ordinary` position 3 agrees on 57.5 kg × 8/8. vNext documents both failures against the shared median. [vNext-only assessment assertions](../tests/test_vnext_history_assessment.py) cover threshold, severity and establishment cases. |
+| [SD05](progression-policy-vnext.md#36-plateau) | Four flat executions may produce only a repetition plateau notice. | Per-set and exercise-level plateau, exact span and threshold, no regression masquerading as plateau, persistent restriction affects progression. 3.6. | Paired `verified_ordinary` position 4 changes 60 kg × 11/10 to 10/10 after five flat dates. [vNext-only assessment assertions](../tests/test_vnext_history_assessment.py) cover designated windows, local scope, reserve trade-offs and ceilings. |
+| [SD06](progression-policy-vnext.md#39-timed-work) | Timed floor clamps 20 s to 30 s, time increases after one result, ceiling remains manual. | Provisional 20 s, three comparable durations and bounded increment, conditional time-load progression. 3.9. | Paired `verified_ordinary` position 5 changes 30/30 s to provisional 20/20 s at the same 60 kg. [vNext-only timed proposal assertions](../tests/test_vnext_timed_proposals.py) cover the increment, confirmation window, ranking and timed loading. |
+| [SD07](progression-policy-vnext.md#38-bodyweight-and-assisted-exercises) | Assisted/bodyweight load changes and timed/assisted deloads are manual. | Availability-aware assisted/added-load proposals, separate quantity deloads and maintained manual outcomes for unsupported settings. 3.8/3.10. | Paired `verified_ordinary` position 6 changes +5 kg × 12/12 to +7.5 kg × 8/8, conditional on recorded 80 kg. [vNext-only load assertions](../tests/test_vnext_bodyweight_load.py) cover assistance, mass tolerance and transition limits. The application service supplies no verified assistance step. |
+| [SD08](progression-policy-vnext.md#37-prescription-changes-gaps-and-missing-data) | Changed counts and empty history may use aggregate ranges, missing position may be compacted, unknown phase can support ordinary increase. | Maintain source attribution, provisional adaptation and explicit unavailable/manual gates, with genuinely unknown phase as reference and reliably established unconfigured work eligible as ordinary. 3.1/3.7/C04/C05/C24. | [Paired change in set count](#phase-412-paired-sd08-and-sd09-validation) isolates a fourth unavailable slot. Upcoming-week position 1 on 9 November documents the attribution hold. [vNext-only history assertions](../tests/test_vnext_history.py) cover chronology, phase, omissions and age/gap limits. |
+| [SD09](progression-policy-vnext.md#310-deload-and-return) | Return can use recorded ordinary targets with no severe regression assessment. | Keep compatible ordinary settings only when the current evidence and safety checks allow it. Reset confirmations and prevent deload leakage. 3.10/C21. | [Paired deload, return and reset](#phase-412-paired-sd08-and-sd09-validation) confirm the fresh path, and the original later-phase rows preserve the 28/35-day gap holds. [vNext-only phase assertions](../tests/test_vnext_phase_proposals.py) cover the cross-version source fix, quantity deloads, severe priority and recovery. |
 
 The owner approved these expected categories. Every actual difference must
 trace to a specific approved rule or clarification. Review exact deltas in

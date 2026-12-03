@@ -35,7 +35,9 @@ catalog_exercises = Table(
 
 
 @read_cached
-def load_recorded_exercises(connection, session_ids, *, exercise_ids=None):
+def load_recorded_exercises(
+    connection, session_ids, *, exercise_ids=None, skip_malformed_sets=False
+):
     """Read full selected sessions, optionally restricted to exact exercise IDs.
 
     Selection policies (linked progression, usable starting history and latest
@@ -47,7 +49,11 @@ def load_recorded_exercises(connection, session_ids, *, exercise_ids=None):
     exercises = (
         connection.execute(select(actual_exercises).where(*exercise_filter)).mappings().all()
     )
-    return map_recorded_exercises(exercises, _set_rows(connection, exercise_filter))
+    return map_recorded_exercises(
+        exercises,
+        _set_rows(connection, exercise_filter),
+        skip_malformed_sets=skip_malformed_sets,
+    )
 
 
 def _exercise_filter(session_ids, exercise_ids):

@@ -115,12 +115,14 @@ def load_plan_adherence(engine, plan_id, start, end) -> PlanAdherenceInput:
         return _load_plan_adherence(source, plan_id, start, end)
 
 
-def _load_plan_adherence(engine, plan_id, start, end):
+def _load_plan_adherence(engine, plan_id, start, end, *, for_selection=False):
     slots = load_scheduled_workouts(engine, plan_id, start, end)
     session_ids = {slot.session_id for slot in slots if slot.session_id is not None}
     by_day = _plan_targets(engine, plan_id) if slots else {}
     with engine.connect() as connection:
-        recorded = load_recorded_exercises(connection, session_ids)
+        recorded = load_recorded_exercises(
+            connection, session_ids, skip_malformed_sets=for_selection
+        )
         confirmed = _confirmed(connection, session_ids)
         manual_ids = _manual_load_ids(connection)
     return PlanAdherenceInput(
@@ -170,21 +172,27 @@ def _session_order(connection, ids):
 
 
 @read_cached
-def load_plan_performance(engine, plan_id, start, end) -> PlanAdherenceInput:
+def load_plan_performance(
+    engine, plan_id, start, end, *, for_selection=False
+) -> PlanAdherenceInput:
     """Include earlier linked workouts, independently of the visible month.
 
     Include linked future slots too: a workout may have been recorded early.
     Comparisons are ordered by actual session date/time, never planned date.
     """
     with shared_read_connection(engine) as source:
-        return _load_plan_performance(source, plan_id, start, end)
+        return _load_plan_performance(source, plan_id, start, end, for_selection=for_selection)
 
 
-def _load_plan_performance(engine, plan_id, start, end):
+def _load_plan_performance(engine, plan_id, start, end, *, for_selection):
     first, last_linked = _performance_bounds(engine, plan_id)
-    data = load_plan_adherence(
-        engine, plan_id, min(start, first or start), max(end, date.today(), last_linked or end)
-    )
+    bounds = min(start, first or start), max(end, date.today(), last_linked or end)
+    if for_selection:
+        # This snapshot supplies scheduling and approved alternatives. The vNext
+        # history adapter reads every raw set separately, including malformed ones.
+        data = _load_plan_adherence(engine, plan_id, *bounds, for_selection=True)
+    else:
+        data = load_plan_adherence(engine, plan_id, *bounds)
     ids = {item.slot.session_id for item in data.workouts if item.slot.session_id is not None}
     with engine.connect() as connection:
         order = _session_order(connection, ids)

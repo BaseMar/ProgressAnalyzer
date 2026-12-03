@@ -14,12 +14,12 @@ from db.exercise_history_load_settings import (
 from db.exercise_starting_history import load_exercise_starting_history
 from db.plan_adherence import actual_exercises, actual_sets, catalog_exercises
 from db.plan_schedule import assign_scheduled_session, links, load_scheduled_workouts
-from db.progression import load_workout_recommendations
 from db.set_loads import insert_set_load
 from db.training_plans import save_training_plan
 from models.set_load import SetLoad
 from models.training_plan import ProgressionSettings
-from test_manual_start import seed_without_records
+from scripts.legacy_recommendations import load_legacy_workout_recommendations
+from test_manual_start import choose_conventions, seed_without_records
 from test_next_workout_view import AS_OF, exercise_html, seed, start_app
 from test_plan_schedule import schedule_data as schedule_data
 from test_progression import PLAN
@@ -31,7 +31,7 @@ def first_recommendation(engine, plan, *, as_of=AS_OF):
         for s in load_scheduled_workouts(engine, plan.plan_id, as_of, as_of + timedelta(days=14))
         if s.session_id is None
     )
-    return load_workout_recommendations(
+    return load_legacy_workout_recommendations(
         engine, plan.plan_id, slot.day_id, slot.scheduled_date, as_of=as_of
     )
 
@@ -140,7 +140,7 @@ def test_plan_changes_reuse_exercise_results_and_only_reset_changed_prescription
 def test_new_history_overrides_saved_manual_choices_and_then_drives_progression(schedule_data):
     engine, _, source, sessions = schedule_data
     plan = seed_without_records(engine, source)
-    app = start_app(engine, plan)
+    app = choose_conventions(start_app(engine, plan))
     for field in app.number_input:
         field.set_value(55.0)
     app.run()
@@ -148,7 +148,8 @@ def test_new_history_overrides_saved_manual_choices_and_then_drives_progression(
     log(engine, sessions, 2, date(2026, 5, 18), (60.0, 55.0, 50.0))
     app.run()
     assert "Saved starting loads" not in exercise_html(app)
-    assert "Bring lighter sets toward the first working load." in exercise_html(app)
+    assert "Unavailable" in exercise_html(app)
+    assert "Equalize loads" not in exercise_html(app)
     assert not [n for n in app.number_input if n.key.startswith("manual_start_")]
     item = first_recommendation(engine, plan).exercises[0]
     assert item.reason_code == "equalize_loads"

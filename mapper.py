@@ -66,19 +66,25 @@ def map_exercise(row: dict) -> Exercise:
     )
 
 
-def map_recorded_exercises(exercise_rows, set_rows) -> tuple[RecordedExercise, ...]:
+def map_recorded_exercises(
+    exercise_rows, set_rows, *, skip_malformed_sets=False
+) -> tuple[RecordedExercise, ...]:
     """Group already ordered set rows while preserving recorded entry identity."""
     sets = {row["workout_exercise_id"]: [] for row in exercise_rows}
     for row in set_rows:
-        sets[row["workout_exercise_id"]].append(
-            map_workout_set(
+        try:
+            mapped = map_workout_set(
                 {
                     **row,
                     "repetitions": row["repetitions"] or 0,
                     "weight": row["weight"] or 0.0,
                 }
             )
-        )
+        except (ValueError, TypeError, OverflowError):
+            if not skip_malformed_sets:
+                raise
+            continue
+        sets[row["workout_exercise_id"]].append(mapped)
     return tuple(
         RecordedExercise(
             row["workout_exercise_id"],

@@ -159,8 +159,22 @@ def test_default_focus_shows_recorded_starting_loads_when_source_rir_is_missing(
     assert all(item.value == "\u2014" for item in app.metric)
     assert not any("Awaiting comparable data:" in item.value for item in app.caption)
     select_topic(app, "Next workout")
-    assert "Repeat known results; complete RIR before increasing." in markup(app)
+    assert "The actual reserve was not recorded" in markup(app)
     assert "3 × 10 reps · 60 kg" in markup(app)
+    assert "Provisional" in markup(app)
+
+
+def test_next_workout_insights_and_copy_show_the_same_resolved_target(schedule_data):
+    engine, _, _, _ = schedule_data
+    app = start_app(engine, seed(schedule_data), topic="Next workout")
+    assert not app.exception
+    assert any(item.label == "Training Insights" for item in app.expander)
+    target = next(line for line in app.code[0].value.splitlines() if line.startswith("Target: "))
+    assert any(
+        target.removeprefix("Target: ") in item.value
+        for item in app.markdown
+        if "analysis-insight" in item.value
+    )
 
 
 def test_legacy_plan_shows_progression_without_requiring_a_block(schedule_data):

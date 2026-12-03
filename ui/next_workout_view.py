@@ -11,11 +11,13 @@ from metrics.recommendation_history import approved_alternatives
 from metrics.utils.recommendation_text import (
     empty_target_text,
     needs_starting_loads,
+    plan_reference,
     recommendation_note,
 )
-from metrics.workout_template import workout_template
+from metrics.workout_template import workout_template, workout_template_limitation
 from models.training_insights import WorkoutPreview
 from ui.manual_start import choose_starting_loads, prescription_summary
+from ui.partial_start import choose_partial_targets
 from ui.utils.copy_workout import copy_workout
 from ui.utils.recommendation_sets import recommendation_sets_html
 from ui.utils.ui_helpers import section_header
@@ -82,6 +84,7 @@ class NextWorkoutView:
             context = self.dm.prepare_plan_context(
                 plan_id, as_of, end, as_of=as_of, versions=versions
             )
+        versions = context.versions
         if context.plan_id != plan_id or context.as_of != as_of:
             raise ValueError("The preview context must use the selected plan and cutoff date")
         slots = sorted(
@@ -134,6 +137,16 @@ class NextWorkoutView:
                     prepared, substitutions=substitutions, replacement_weight_steps=steps
                 )
             upcoming = prepared.upcoming
+
+            def refresh():
+                return self.dm.recommend_prepared_workout(
+                    prepared,
+                    substitutions=substitutions,
+                    replacement_weight_steps=steps,
+                    fresh=True,
+                )
+
+            result = choose_partial_targets(result, upcoming, self.names, refresh)
             references = self.dm.load_recommendation_references(
                 {
                     item.actual_exercise_id
@@ -142,7 +155,9 @@ class NextWorkoutView:
                 },
                 as_of=as_of,
             )
-            result = choose_starting_loads(result, upcoming, self.names, references, self.dm)
+            result = choose_starting_loads(
+                result, upcoming, self.names, references, self.dm, refresh=refresh
+            )
             prescriptions = {
                 target.plan_exercise_id: target.exercise for target in upcoming.targets
             }
@@ -154,14 +169,19 @@ class NextWorkoutView:
                     prescriptions[item.plan_exercise_id],
                 )
 
-            template = workout_template(upcoming, result, self.names)
             with copy_area:
-                copy_workout(
-                    template, key=f"copy_workout_{plan_id}_{slot.day_id}_{slot.scheduled_date}"
-                )
-                with st.expander("Copy preview"):
-                    st.caption("Paste into Samsung Notes; fill in results and RIR after training.")
-                    st.code(template, language=None, wrap_lines=True)
+                if limitation := workout_template_limitation(result):
+                    st.caption(limitation)
+                else:
+                    template = workout_template(upcoming, result, self.names)
+                    copy_workout(
+                        template, key=f"copy_workout_{plan_id}_{slot.day_id}_{slot.scheduled_date}"
+                    )
+                    with st.expander("Copy preview"):
+                        st.caption(
+                            "Paste into Samsung Notes; fill in results and RIR after training."
+                        )
+                        st.code(template, language=None, wrap_lines=True)
             st.markdown(
                 '<div class="recommendation-list">'
                 + "".join(exercise_card(item) for item in result.exercises)
@@ -238,6 +258,10 @@ class NextWorkoutView:
             "equalize_weight": "Equalize loads",
             "increase_weight": "Increase load",
             "reduce_weight": "Reduce affected set",
+            "reduce_assistance": "Reduce assistance",
+            "increase_assistance": "Increase assistance",
+            "establish_baseline": "Establish baseline",
+            "manual_review": "Review target",
             "maintain": "Repeat result",
             "deload": "Deload",
             "insufficient_data": "More data needed",
@@ -250,6 +274,8 @@ class NextWorkoutView:
             g.minimum != g.maximum or g.weight is None for g in item.goals
         ):
             label = "Set target"
+        if item.reason_code == "first_ordinary_baseline":
+            label = "Return after deload"
         if item.reason_code == "manual_start_selected":
             label = "Starting loads selected"
         if item.reason_code == "time_below_range":
@@ -273,8 +299,13 @@ class NextWorkoutView:
             note = recommendation_note(item)
         else:
             label, note = empty_target_text(item, block)
-            if needs_starting_loads(item, block):
+            if item.decision is None and needs_starting_loads(item, block):
                 goals = f'<div class="recommendation-goal">Plan: {escape(prescription_summary(planned))}</div>'
+        if item.decision is not None and block.phase in ("normal", "unconfigured"):
+            goals = (
+                f'<div class="recommendation-goal">Plan: {escape(plan_reference(planned))}</div>'
+                + goals
+            )
         return (
             '<div class="recommendation-exercise"><div class="recommendation-exercise-top">'
             f"<div><strong>{escape(self._name(item.actual_exercise_id))}</strong>{original}</div>"

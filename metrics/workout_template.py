@@ -3,7 +3,17 @@
 from metrics.utils.recommendation_text import empty_target_text, goal_summary, plan_reference
 
 
+def workout_template_limitation(recommendation):
+    """The TXT loader applies one weight convention per exercise block."""
+    for item in recommendation.exercises:
+        if item.decision is not None and len({goal.load_type for goal in item.goals}) > 1:
+            return "Copy Workout cannot represent multiple load conventions for one exercise."
+    return None
+
+
 def workout_template(upcoming, recommendation, exercise_names):
+    if limitation := workout_template_limitation(recommendation):
+        raise ValueError(limitation)
     lines = [
         f"Date: {upcoming.slot.scheduled_date:%Y-%m-%d}",
         f"Workout: {upcoming.slot.name}",
@@ -20,6 +30,11 @@ def workout_template(upcoming, recommendation, exercise_names):
         )
         lines.append(f"{index}. {name}")
         if item.goals:
+            if item.decision is not None and recommendation.block.phase in (
+                "normal",
+                "unconfigured",
+            ):
+                lines.append("Plan: " + plan_reference(planned))
             prefix = "Starting loads; " if item.reason_code == "reuse_exercise_baseline" else ""
             lines.append("Target: " + prefix + goal_summary(item))
         else:
