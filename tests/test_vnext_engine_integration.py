@@ -14,9 +14,15 @@ from db.set_classifications import classifications
 from db.set_loads import insert_set_load
 from db.starting_loads import load_starting_loads, save_starting_loads, starting_loads
 from db.training_plans import load_plan_creation_time, save_training_plan
+from db.vnext_history import load_history_candidates
 from metrics.training_insights import compute_training_insights
 from metrics.utils.recommendation_text import needs_starting_loads
+from metrics.vnext_decision import resolve_exercise
+from metrics.vnext_history import select_history
+from metrics.vnext_history_assessment import analyze_set_history
 from metrics.vnext_manual_preview import ManualTargetSelection, apply_manual_preview
+from metrics.vnext_ordinary_proposals import propose_ordinary_progression
+from metrics.vnext_performance import assess_history
 from metrics.workout_template import workout_template, workout_template_limitation
 from models.progression import (
     LEGACY_RULES_VERSION,
@@ -25,9 +31,10 @@ from models.progression import (
     ProgressionPolicy,
     SetGoal,
 )
-from models.progression_vnext.context import MeasurementUnit
+from models.progression_vnext.context import LoadProgrammingIntent, MeasurementUnit
+from models.progression_vnext.evidence import EvidenceRefs, ExecutionSource, SetSource
 from models.progression_vnext.policy import VNextPolicy
-from models.progression_vnext.recommendation import Confidence, TargetStatus
+from models.progression_vnext.recommendation import Action, Confidence, ReserveBand, TargetStatus
 from models.set_load import SetLoad
 from models.training_insights import WorkoutPreview
 from models.training_plan import ProgressionSettings
@@ -614,6 +621,103 @@ def test_legacy_policy_arguments_are_rejected_at_the_public_boundary(engine):
     with read_scope():
         assert direct(engine, version, on(1)).exercises[0].decision.policy == ordinary
         assert direct(engine, version, on(1), policy=custom).exercises[0].decision.policy == custom
+
+
+def test_sd02_engine_level_equalization_requires_established_incidental_intent(engine):
+    version = plan(engine, replace(PRESS, set_count=3))
+    working_sets = tuple((12, SetLoad("external", weight), 2) for weight in (60, 55, 55))
+    store_execution(engine, version, 1, on(0), working_sets)
+    store_execution(engine, version, 2, on(1), working_sets)
+    preview_date = on(2)
+    (active,) = direct(engine, version, preview_date).exercises
+    (legacy,) = load_legacy_workout_recommendations(
+        engine,
+        version.plan_id,
+        slot(engine, version, preview_date).day_id,
+        preview_date,
+        as_of=preview_date,
+    ).exercises
+
+    maintenance_goals = (
+        SetGoal(60, 12, 12, "reps", "external", 0.0),
+        SetGoal(55, 12, 12, "reps", "external", 0.0),
+        SetGoal(55, 12, 12, "reps", "external", 0.0),
+    )
+    assert legacy.rules_version == LEGACY_RULES_VERSION
+    assert (legacy.action, legacy.reason_code) == ("equalize_weight", "equalize_loads")
+    assert legacy.goals == (
+        maintenance_goals[0],
+        SetGoal(60, 8, 8, "reps", "external", 0.0),
+        SetGoal(60, 8, 8, "reps", "external", 0.0),
+    )
+    assert (legacy.target_rir, legacy.target_rir_max) == (2, None)
+    assert legacy.evidence_session_ids == (2,)
+    assert legacy.evidence_dates == (on(1),)
+
+    context = active.decision.context
+    assert active.rules_version == RULES_VERSION
+    assert context.equipment.weight_increment_kg == 2.5
+    assert context.equipment.programming_intent is LoadProgrammingIntent.UNKNOWN
+    candidates = load_history_candidates(engine, context)
+    earlier = ExecutionSource(1, on(0), 11, 11, time(9))
+    latest = ExecutionSource(2, on(1), 11, 21, time(9))
+    earlier_sets = tuple(SetSource(earlier, 100 + ordinal, ordinal) for ordinal in (1, 2, 3))
+    latest_sets = tuple(SetSource(latest, 200 + ordinal, ordinal) for ordinal in (1, 2, 3))
+    both = EvidenceRefs((earlier, latest), earlier_sets + latest_sets)
+    slot_two = EvidenceRefs((earlier, latest), (earlier_sets[1], latest_sets[1]))
+    maintenance_sources = tuple(EvidenceRefs((latest,), (source,)) for source in latest_sets)
+
+    # Explicit programming intent is supplied only at the engine boundary.
+    # All three decisions use the same recorded history and default policy.
+    for intent in LoadProgrammingIntent:
+        supplied = replace(context, equipment=replace(context.equipment, programming_intent=intent))
+        history = select_history(supplied, candidates)
+        analysis = analyze_set_history(assess_history(history))
+        decision = resolve_exercise(analysis)
+        assert decision.policy == VNextPolicy()
+        assert tuple(target.slot for target in decision.targets) == (1, 2, 3)
+        assert all(
+            target.reserve == ReserveBand(2)
+            and target.status is TargetStatus.ESTABLISHED
+            and target.target_confidence is Confidence.HIGH
+            for target in decision.targets
+        )
+        goals = tuple(target.goal for target in decision.targets)
+        actions = tuple(target.decision.action for target in decision.targets)
+        sources = tuple(target.decision.evidence for target in decision.targets)
+        if intent is LoadProgrammingIntent.INCIDENTAL:
+            assert decision.primary.action is Action.EQUALIZE_WEIGHT
+            assert decision.primary.reason_code == "incidental_external_load_equalization"
+            assert goals == (
+                maintenance_goals[0],
+                SetGoal(57.5, 8, 8, "reps", "external", 0.0),
+                maintenance_goals[2],
+            )
+            assert actions == (Action.MAINTAIN, Action.EQUALIZE_WEIGHT, Action.MAINTAIN)
+            assert decision.primary.evidence == decision.primary.details.complete_load == both
+            assert sources == (maintenance_sources[0], slot_two, maintenance_sources[2])
+            assert decision.targets[1].decision.details.complete_load == slot_two
+            assert decision.targets[0] == active.decision.targets[0]
+            assert decision.targets[2] == active.decision.targets[2]
+        else:
+            assert decision.primary.action is Action.MAINTAIN
+            assert decision.primary.reason_code == "supported_recorded_maintenance"
+            assert goals == maintenance_goals
+            assert actions == (Action.MAINTAIN,) * 3
+            assert decision.primary.evidence == EvidenceRefs((latest,), latest_sets)
+            assert sources == maintenance_sources
+            proposal = propose_ordinary_progression(analysis)
+            assert proposal.change is None
+            assert proposal.load_confirmation == both
+            (limit,) = [
+                item
+                for item in proposal.limits
+                if item.reason == "incidental_mixed_load_intent_unverified"
+            ]
+            assert limit.action is Action.EQUALIZE_WEIGHT
+            assert limit.evidence == both
+            if intent is LoadProgrammingIntent.UNKNOWN:
+                assert decision == active.decision
 
 
 def test_synthetic_semantic_report_and_benchmark_use_read_only_active_routes():

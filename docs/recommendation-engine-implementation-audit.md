@@ -759,6 +759,33 @@ An equivalent warm evaluation used zero queries in 0.464 ms. The cold direct
 route used 46 queries in 408.939 ms. The SQL probe and database fingerprint
 verified read-only operation.
 
+### Phase 4.12 SD02 engine-level validation
+
+The [SD02 regression test](../tests/test_vnext_engine_integration.py) uses the
+same two linked synthetic executions for v3 and all three vNext runs. Each
+execution records external loads of 60/55/55 kg for 12 repetitions per set at
+RIR 2. The prescription is 3 sets of 8–12 reps at RIR 2 with a verified 2.5 kg
+increment. The vNext engine receives explicit intent for the incidental and
+deliberate back-off runs. The application service supplies unknown intent, and
+its result matches the unknown control.
+
+| Synthetic vNext intent | v3 action and ordered targets | vNext action and ordered targets |
+| --- | --- | --- |
+| Incidental (engine-level) | `equalize_weight` · 60 kg × 12, 60 kg × 8, 60 kg × 8 | `equalize_weight` · 60 kg × 12, 57.5 kg × 8, 55 kg × 12 |
+| Deliberate back-off (engine-level) | `equalize_weight` · 60 kg × 12, 60 kg × 8, 60 kg × 8 | `maintain` · 60 kg × 12, 55 kg × 12, 55 kg × 12 |
+| Unknown (matches the application service) | `equalize_weight` · 60 kg × 12, 60 kg × 8, 60 kg × 8 | `maintain` · 60 kg × 12, 55 kg × 12, 55 kg × 12 |
+
+Both engines retain target RIR 2. v3 gives `equalize_loads` and cites session
+2 (9 November 2026) in all cases. With incidental intent, vNext gives
+`incidental_external_load_equalization` with confirmation from session 1,
+occurrence 11, sets 101–103 (2 November), and session 2, occurrence 21, sets
+201–203 (9 November). The changed second slot cites sets 102 and 202.
+Unchanged slots cite sets 201 and 203. In the deliberate and unknown cases,
+vNext gives `supported_recorded_maintenance` and cites sets 201–203. The proposal
+stage records `incidental_mixed_load_intent_unverified` against all six sets.
+These results support [§3.4 and C17](progression-policy-vnext.md#34-external-load-progression-and-equalization).
+Owner approval of the concrete release differences remains a separate gate.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
@@ -856,7 +883,7 @@ to affected assertions and confirm that every invariant stays covered.
 | Difference ID | Existing behavior to retain as old-version evidence | Intended future outcome and rule | Status |
 | --- | --- | --- | --- |
 | [SD01](progression-policy-vnext.md#34-external-load-progression-and-equalization) | `test_one_complete_top_execution_is_sufficient` and frozen `ordinary_increase` advance after one ceiling. | One ceiling alone cannot increase common load. Two qualifying complete executions supply both evidence IDs. 3.4/3.11. | Approved category. Verification pending. |
-| [SD02](progression-policy-vnext.md#34-external-load-progression-and-equalization) | `test_accepted_progression_matrix` equalizes several lighter sets and/or several steps. | One eligible lighter set, one step, two confirmations, only explicitly established incidental differences with a non-ascending sequence. 3.4/C17. | Approved category. Verification pending. |
+| [SD02](progression-policy-vnext.md#34-external-load-progression-and-equalization) | `test_accepted_progression_matrix` equalizes several lighter sets and/or several steps. | One eligible lighter set, one step, two confirmations, only explicitly established incidental differences with a non-ascending sequence. 3.4/C17. | [Engine-level evidence](#phase-412-sd02-engine-level-validation) supports all three intent cases. Owner release review pending. |
 | [SD03](progression-policy-vnext.md#33-repetition-progression) | `test_first_set_below_ceiling_gets_the_additional_rep` and full-branch reserve tests use one execution at target; `rir_below_target` can block the whole exercise. | New reserve and continuity rules pick only one eligible set. A different low or missing-RIR set has a limited restriction. 3.2/3.3/3.11. | Approved category. Verification pending. |
 | [SD04](progression-policy-vnext.md#35-regression-and-repeated-failure) | `test_first_failure_at_minimum_reduces_only_that_set` reduces after a single failure. | Use persistent median and repeated minimum gate, with severe/manual and poor-start rules higher priority. 3.5/C09–C12. | Approved category. Verification pending. |
 | [SD05](progression-policy-vnext.md#36-plateau) | Four flat executions may produce only a repetition plateau notice. | Per-set and exercise-level plateau, exact span and threshold, no regression masquerading as plateau, persistent restriction affects progression. 3.6. | Approved category. Verification pending. |
