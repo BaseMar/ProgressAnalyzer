@@ -10,7 +10,7 @@ from metrics.vnext_cycle import (
     historical_return_boundary,
     recorded_cycle_starts,
     same_planned_position,
-    unrelated_deload,
+    unrelated_assignment,
 )
 from metrics.vnext_history_sets import inspect_set_coverage, verified_settings
 from models.progression_vnext.context import (
@@ -217,7 +217,9 @@ def _classify(event, conflict, role, upcoming, policy):
         reasons.append(HistoryReason.DUPLICATE_CONFLICT)
     if role is not None:
         reasons.append(role)
-    if event.context.phase is HistoricalPhase.DELOAD and unrelated_deload(event.context, upcoming):
+    if event.context.phase is HistoricalPhase.DELOAD and unrelated_assignment(
+        event.context, upcoming
+    ):
         reasons.append(HistoryReason.UNRELATED_DELOAD)
     if (upcoming.as_of - event.source.performed_on).days > policy.history.max_age_days:
         reasons.append(HistoryReason.EXPIRED)

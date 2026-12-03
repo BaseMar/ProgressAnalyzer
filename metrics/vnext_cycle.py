@@ -50,32 +50,27 @@ def same_planned_position(source: HistoricalContext, upcoming: UpcomingContext) 
 
 
 def unrelated_assignment(source, upcoming):
+    """Identify proven unrelated assignments for phase evidence."""
     prior, current = _plan_identity(source.position), _plan_identity(upcoming.position)
     if prior is None or current is None:
         return False
     if prior != current:
         return True
+    if same_planned_position(source, upcoming):
+        return False
     earlier, active = source.position, upcoming.position
-    return (
+    if (
         earlier.version_id is not None
         and earlier.version_id == active.version_id
         and earlier.plan_exercise_id is not None
         and active.plan_exercise_id is not None
         and earlier.plan_exercise_id != active.plan_exercise_id
-        and not same_planned_position(source, upcoming)
-    )
-
-
-def unrelated_deload(source, upcoming):
-    if unrelated_assignment(source, upcoming):
+    ):
         return True
-    earlier, active = source.position, upcoming.position
     # Distinct known lineages in different workout positions remain distinct
-    # across revisions. Different positions alone could be an administrative move.
+    # across revisions. A moved workout can keep its lineage.
     return bool(
-        _plan_identity(earlier) is not None
-        and _plan_identity(active) is not None
-        and earlier.history_key
+        earlier.history_key
         and active.history_key
         and earlier.history_key != active.history_key
         and earlier.workout_position is not None
