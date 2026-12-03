@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import time, timedelta
+from fractions import Fraction
 from unittest.mock import patch
 
 import pytest
@@ -33,8 +34,16 @@ from models.progression import (
 )
 from models.progression_vnext.context import LoadProgrammingIntent, MeasurementUnit
 from models.progression_vnext.evidence import EvidenceRefs, ExecutionSource, SetSource
+from models.progression_vnext.history import HistoryReason
 from models.progression_vnext.policy import VNextPolicy
-from models.progression_vnext.recommendation import Action, Confidence, ReserveBand, TargetStatus
+from models.progression_vnext.recommendation import (
+    Action,
+    Confidence,
+    Notice,
+    ReductionDimension,
+    ReserveBand,
+    TargetStatus,
+)
 from models.set_load import SetLoad
 from models.training_insights import WorkoutPreview
 from models.training_plan import ProgressionSettings
@@ -55,6 +64,7 @@ from services.recommendations import (
 from test_vnext_history_adapter import BASE, START, plan, setup, slot
 from test_vnext_history_adapter import PRESS as SOURCE_PRESS
 from test_vnext_history_adapter import fresh_engine as fresh_engine
+from ui.next_workout_view import recommendation_notices
 
 PRESS = replace(SOURCE_PRESS, weight_increment=2.5)
 
@@ -133,6 +143,15 @@ def direct(engine, version, date, *, as_of=None, **options):
         as_of=as_of or date,
         **options,
     )
+
+
+def compare_single_exercise(engine, version, date):
+    (legacy,) = load_legacy_workout_recommendations(
+        engine, version.plan_id, slot(engine, version, date).day_id, date, as_of=date
+    ).exercises
+    (active,) = direct(engine, version, date).exercises
+    assert (legacy.rules_version, active.rules_version) == (LEGACY_RULES_VERSION, RULES_VERSION)
+    return legacy, active
 
 
 def revise(engine, version, date, *exercises):
@@ -718,6 +737,154 @@ def test_sd02_engine_level_equalization_requires_established_incidental_intent(e
             assert limit.evidence == both
             if intent is LoadProgrammingIntent.UNKNOWN:
                 assert decision == active.decision
+
+
+def test_sd08_same_records_set_count_revision_preserves_only_attributed_targets(engine):
+    original_exercise = replace(PRESS, set_count=3)
+    original = plan(engine, original_exercise)
+    store_execution(engine, original, 1, on(0), (*rows(12, 10), (8, SetLoad("external", 60), 2)))
+    changed = revise(engine, original, on(1), replace(original_exercise, set_count=4))
+    legacy, active = compare_single_exercise(engine, changed, on(1))
+
+    original_goals = tuple(SetGoal(60, reps, reps, "reps", "external", 0) for reps in (12, 10, 8))
+    assert (legacy.action, legacy.reason_code) == ("maintain", "changed_set_count")
+    assert legacy.required_goals == (*original_goals, SetGoal(None, 8, 12, "reps"))
+    assert active.required_goals == (*original_goals, None)
+    for item in (legacy, active):
+        assert item.evidence_session_ids == (1,)
+        assert item.evidence_dates == (on(0),)
+        assert (item.target_rir, item.target_rir_max) == (2, None)
+
+    decision = active.decision
+    assert (decision.primary.action, decision.primary.reason_code) == (
+        Action.ESTABLISH_BASELINE,
+        "adapted_prescription_baseline",
+    )
+    targets = decision.targets
+    assert tuple(target.slot for target in targets) == (1, 2, 3, 4)
+    source = ExecutionSource(1, on(0), 11, 11, time(9))
+    sets = tuple(SetSource(source, 100 + ordinal, ordinal) for ordinal in (1, 2, 3))
+    assert decision.primary.evidence == EvidenceRefs((source,), sets)
+    assert not decision.primary.details.complete_load.sets
+    for target, ref in zip(targets[:3], sets, strict=True):
+        assert target.decision.action is Action.ESTABLISH_BASELINE
+        assert target.status is TargetStatus.PROVISIONAL
+        assert target.target_confidence is Confidence.LOW
+        assert target.reserve == ReserveBand(2)
+        assert target.decision.evidence == EvidenceRefs((source,), (ref,))
+    unavailable = targets[3]
+    assert unavailable.decision.reason_code == "new_required_set"
+    assert (
+        unavailable.status is TargetStatus.MANUAL
+        and unavailable.target_confidence is Confidence.LOW
+    )
+    assert unavailable.goal is None and unavailable.reserve is None
+    assert unavailable.decision.evidence == EvidenceRefs((source,))
+    assert tuple(slot.number for slot in decision.manual_preview.slots) == (4,)
+
+
+def test_sd09_same_records_deload_return_and_post_deload_confirmation_reset(engine):
+    version = plan(engine, PRESS, settings=ProgressionSettings(START, 6))
+    store_execution(engine, version, 1, on(3), rows(12))
+    store_execution(engine, version, 2, on(4), rows(12))
+    ordinary = ExecutionSource(2, on(4), 11, 21, time(9))
+    ordinary_sets = (SetSource(ordinary, 201, 1), SetSource(ordinary, 202, 2))
+    ordinary_refs = EvidenceRefs((ordinary,), ordinary_sets)
+    lowered = (SetGoal(40, 12, 12, "reps", "external", 0),) * 2
+    ordinary_goals = (SetGoal(60, 12, 12, "reps", "external", 0),) * 2
+
+    legacy_deload, deload = compare_single_exercise(engine, version, on(5))
+    assert (legacy_deload.action, legacy_deload.reason_code) == ("deload", "scheduled_deload")
+    assert (deload.action, deload.reason_code) == ("deload", "supported_deload_source")
+    for item in (legacy_deload, deload):
+        assert item.required_goals == lowered
+        assert (item.target_rir, item.target_rir_max) == (3, 4)
+        assert (item.evidence_session_ids, item.evidence_dates) == ((2,), (on(4),))
+    assert deload.decision.primary.evidence == ordinary_refs
+    assert deload.decision.phase_evidence.source == ordinary
+    for target, ref in zip(deload.decision.targets, ordinary_sets, strict=True):
+        assert target.decision.action is Action.DELOAD
+        assert target.decision.evidence == EvidenceRefs((ordinary,), (ref,))
+        assert target.reduction_dimension is ReductionDimension.WEIGHT
+        assert target.relative_reduction == Fraction(1, 3)
+
+    store_execution(engine, version, 3, on(5), rows(12, load=SetLoad("external", 40), rir=4))
+    performed_deload = ExecutionSource(3, on(5), 11, 31, time(9))
+    legacy_return, returning = compare_single_exercise(engine, version, on(6))
+    assert (legacy_return.action, legacy_return.reason_code) == ("maintain", "resume_after_deload")
+    assert (returning.action, returning.reason_code) == (
+        "establish_baseline",
+        "first_ordinary_baseline",
+    )
+    for item in (legacy_return, returning):
+        assert item.required_goals == ordinary_goals
+        assert (item.target_rir, item.target_rir_max) == (2, None)
+        assert (item.evidence_session_ids, item.evidence_dates) == ((2,), (on(4),))
+    assert returning.decision.primary.evidence == ordinary_refs
+    phase = returning.decision.phase_evidence
+    assert phase.source == ordinary and phase.fresh_baseline == EvidenceRefs()
+    assert phase.boundary.ordinary_from == on(6)
+    assert phase.boundary.performed_deloads == EvidenceRefs((performed_deload,))
+    reserve_notices = tuple(
+        notice for notice in returning.decision.notices if notice.code == "target_reserve_missing"
+    )
+    assert reserve_notices == tuple(
+        Notice(
+            "target_reserve_missing",
+            f"Set {ordinal}. The target reserve for this historical deload could not be verified.",
+            EvidenceRefs(
+                (performed_deload,),
+                (SetSource(performed_deload, 300 + ordinal, ordinal),),
+            ),
+        )
+        for ordinal in (1, 2)
+    )
+    assert recommendation_notices(returning) == tuple(
+        notice.explanation for notice in reserve_notices
+    )
+    for target, ref in zip(returning.decision.targets, ordinary_sets, strict=True):
+        assert (
+            target.status is TargetStatus.PROVISIONAL and target.target_confidence is Confidence.LOW
+        )
+        assert target.decision.action is Action.ESTABLISH_BASELINE
+        assert target.decision.evidence == EvidenceRefs((ordinary,), (ref,))
+
+    store_execution(engine, version, 4, on(6), rows(12))
+    legacy_next, next_workout = compare_single_exercise(engine, version, on(7))
+    assert (legacy_next.action, legacy_next.reason_code) == (
+        "increase_weight",
+        "upper_range_confirmed",
+    )
+    assert legacy_next.required_goals == (SetGoal(62.5, 8, 8, "reps", "external", 0),) * 2
+    assert (next_workout.action, next_workout.reason_code) == (
+        "maintain",
+        "supported_recorded_maintenance",
+    )
+    assert next_workout.required_goals == ordinary_goals
+    for item in (legacy_next, next_workout):
+        assert (item.target_rir, item.target_rir_max) == (2, None)
+        assert (item.evidence_session_ids, item.evidence_dates) == ((4,), (on(6),))
+    fresh = ExecutionSource(4, on(6), 11, 41, time(9))
+    fresh_sets = (SetSource(fresh, 401, 1), SetSource(fresh, 402, 2))
+    fresh_refs = EvidenceRefs((fresh,), fresh_sets)
+    decision = next_workout.decision
+    assert decision.primary.evidence == decision.phase_evidence.fresh_baseline == fresh_refs
+    assert decision.primary.details.complete_load == EvidenceRefs()
+    assert decision.phase_evidence.boundary.performed_deloads == EvidenceRefs((performed_deload,))
+    assert all(notice.code != "target_reserve_missing" for notice in decision.notices)
+    for target, ref in zip(decision.targets, fresh_sets, strict=True):
+        assert (
+            target.status is TargetStatus.ESTABLISHED and target.decision.action is Action.MAINTAIN
+        )
+        assert target.decision.evidence == EvidenceRefs((fresh,), (ref,))
+
+    candidates = load_history_candidates(engine, decision.context)
+    assert {candidate.source.session_id for candidate in candidates} == {1, 2, 3, 4}
+    history = select_history(decision.context, candidates)
+    (day,) = history.ordinary_window
+    assert day.comparison_boundary is HistoryReason.DELOAD_RESET
+    assert history.confirmation_candidate_dates == (on(6),)
+    assert tuple(item.evidence.event.source for item in day.observations) == (fresh,)
 
 
 def test_synthetic_semantic_report_and_benchmark_use_read_only_active_routes():

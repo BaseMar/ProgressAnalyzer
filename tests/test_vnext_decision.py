@@ -274,6 +274,22 @@ def test_unresolved_reserve_yields_provisional_target_and_independent_notice():
     )
 
 
+@pytest.mark.parametrize("phase", [HistoricalPhase.NORMAL, HistoricalPhase.UNKNOWN])
+def test_missing_target_reserve_notice_keeps_original_text_without_verified_deload(phase):
+    prescription = replace(PRESCRIPTION, target_rir=None)
+    event = logged(1, context=replace(CONTEXT, phase=phase, prescription=prescription))
+    result = evaluate(event, context=replace(UPCOMING, prescription=prescription))
+
+    notices = tuple(item for item in result.notices if item.code == "target_reserve_missing")
+    assert len(notices) == 2
+    for ordinal, (notice, recorded_set) in enumerate(zip(notices, event.sets, strict=True), 1):
+        assert (
+            notice.explanation
+            == f"Set {ordinal}. The prescription does not establish a target reserve."
+        )
+        assert notice.evidence == EvidenceRefs((event.source,), (recorded_set.source,))
+
+
 def test_older_missing_slot_source_is_explicit_and_never_used_as_a_confirmation():
     earlier = logged(1, 3, quantities=(10, 11))
     recent = partial(logged(2, quantities=(10, 10), reserves=(3, 3)))
