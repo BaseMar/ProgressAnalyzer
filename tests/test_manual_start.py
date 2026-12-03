@@ -1,18 +1,21 @@
 """Historical references and manual choices must not manufacture progression evidence."""
 
+import json
 from dataclasses import replace
 from datetime import date
 
 from sqlalchemy import select
+from streamlit.testing.v1 import AppTest
 
 from db.plan_adherence import actual_exercises, actual_sets
 from db.plan_schedule import links, load_scheduled_workouts
 from db.progression import load_workout_recommendations
 from db.recommendation_references import load_recommendation_references
+from db.starting_loads import starting_loads
 from db.training_plans import save_training_plan
 from metrics.overview_summary import workout_focus
 from models.progression import WorkoutRecommendation
-from test_next_workout_view import AS_OF, NEXT, exercise_html, start_app
+from test_next_workout_view import APP, AS_OF, NEXT, exercise_html, start_app
 from test_plan_schedule import schedule_data as schedule_data
 from test_recommendation_history import revised_plan_history as revised_plan_history
 
@@ -171,9 +174,64 @@ def test_manual_start_readiness_does_not_count_an_unselected_start():
     assert focus.available == 1 and not focus.gaps
 
 
-def test_bodyweight_manual_choice_does_not_reinterpret_legacy_kilograms(revised_plan_history):
-    from streamlit.testing.v1 import AppTest
+def test_editing_saved_start_requires_new_values_after_convention_change(schedule_data):
+    engine, _, source, _ = schedule_data
+    plan = seed_without_records(engine, source)
+    app = AppTest.from_string(
+        APP.replace(
+            "NextWorkoutView(manager,",
+            'st.session_state["accepted_preview"] = NextWorkoutView(manager,',
+        ),
+        default_timeout=30,
+    )
+    app.session_state["test_engine"] = engine
+    app.session_state["plan_id"] = plan.plan_id
+    app.session_state["as_of"] = AS_OF
 
+    def saved_row():
+        with engine.connect() as connection:
+            return connection.execute(select(starting_loads)).one()
+
+    def preview_loads():
+        assert not app.exception
+        goals = app.session_state["accepted_preview"].recommendation.exercises[0].required_goals
+        return [(goal.load_type, goal.weight) for goal in goals]
+
+    choose_conventions(app.run())
+    for field in app.number_input:
+        field.set_value(40.0)
+    app.run()
+    original = saved_row()
+    assert preview_loads() == [("external", 40.0)] * 3
+
+    app.toggle[0].set_value(True).run()
+    choose_conventions(app, "bodyweight")
+    assert saved_row() == original
+    assert preview_loads() == [("external", 40.0)] * 3
+    assert [field.value for field in app.number_input] == [None] * 3
+
+    app.run()
+    assert saved_row() == original
+    assert preview_loads() == [("external", 40.0)] * 3
+    assert [field.value for field in app.number_input] == [None] * 3
+
+    added_weights = (0.0, 5.0, 10.0)
+    for field, weight in zip(app.number_input, added_weights, strict=True):
+        field.set_value(weight)
+    app.run()
+    updated = saved_row()
+    assert updated.context_key == original.context_key
+    assert json.loads(updated.loads_json) == [
+        {"load_type": "bodyweight", "weight": weight, "assistance_kg": None}
+        for weight in added_weights
+    ]
+    assert preview_loads() == [("bodyweight", weight) for weight in added_weights]
+    app.run()
+    assert saved_row() == updated
+    assert preview_loads() == [("bodyweight", weight) for weight in added_weights]
+
+
+def test_bodyweight_manual_choice_does_not_reinterpret_legacy_kilograms(revised_plan_history):
     from db.training_plans import load_training_plan_versions
 
     dm, plan, next_day, _, _, names = revised_plan_history

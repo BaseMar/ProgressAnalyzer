@@ -57,6 +57,8 @@ def _active_value(item):
     decision = item.decision
     phase = decision.phase_evidence
     return {
+        "exercise": item.actual_exercise_id,
+        "planned_exercise": item.planned_exercise_id,
         "action": item.action,
         "reason": item.reason_code,
         "explanation": item.reason,
@@ -189,9 +191,16 @@ def compare_recommendations(engine, plan, *, as_of=AS_OF, label="upcoming_week")
         active = load_workout_recommendations(*args, as_of=as_of)
         old_values = recommendation_values(old)["exercises"]
         rows = []
-        for before, after in zip(old_values, active.exercises, strict=True):
+        for position, (before, after) in enumerate(
+            zip(old_values, active.exercises, strict=True), 1
+        ):
             decision = after.decision
             value = _active_value(after)
+            identity_mismatches = []
+            if before["planned_exercise"] != value["planned_exercise"]:
+                identity_mismatches.append("planned_exercise_id")
+            if before["exercise"] != value["exercise"]:
+                identity_mismatches.append("actual_exercise_id")
             comparable = (
                 before["action"],
                 before["reason"],
@@ -213,7 +222,8 @@ def compare_recommendations(engine, plan, *, as_of=AS_OF, label="upcoming_week")
                 for goal in after.required_goals
             ]
             changed = (
-                comparable
+                bool(identity_mismatches)
+                or comparable
                 != (
                     after.action,
                     after.reason_code,
@@ -224,17 +234,22 @@ def compare_recommendations(engine, plan, *, as_of=AS_OF, label="upcoming_week")
                 or before["source_sessions"] != after.evidence_session_ids
                 or before["source_dates"] != after.evidence_dates
             )
+            categories = []
+            if identity_mismatches:
+                # Different exercises at one position cannot establish a policy difference.
+                categories = ["unexplained"]
+            elif changed:
+                categories = _categories(before, decision, active.block)
             rows.append(
                 {
                     "planned_exercise_id": after.planned_exercise_id,
                     "actual_exercise_id": after.actual_exercise_id,
-                    "position": decision.context.position.exercise_position,
+                    "position": position,
                     "legacy": before,
                     "active": value,
                     "changed": changed,
-                    "review_categories": _categories(before, decision, active.block)
-                    if changed
-                    else [],
+                    "identity_mismatches": identity_mismatches,
+                    "review_categories": categories,
                 }
             )
         scenarios.append(

@@ -136,21 +136,25 @@ def choose_starting_loads(result, upcoming, names, references, manager, *, refre
             is_bodyweight = load_type in ("bodyweight", "assisted_bodyweight")
             if is_bodyweight:
                 st.caption("Enter added weight or assistance, excluding body mass.")
-            # Refresh old widgets when another preview or browser tab saves a change.
-            saved_values = tuple((goal.weight, goal.assistance_kg) for goal in saved)
+            matches_saved_convention = bool(saved) and all(g.load_type == load_type for g in saved)
+            if saved and not matches_saved_convention:
+                st.caption("The saved loads remain in use until all new loads are entered.")
+            # Reset on a convention change or a save from another preview or tab.
+            widget_source = (load_type, saved)
             marker = f"{scope}_saved"
-            if st.session_state.get(marker) != saved_values or any(
+            if st.session_state.get(marker) != widget_source or any(
                 f"{scope}_load_{index}" not in st.session_state
                 for index in range(exercise.set_count)
             ):
                 for index in range(exercise.set_count):
+                    goal = saved[index] if matches_saved_convention else None
                     st.session_state[f"{scope}_load_{index}"] = (
-                        saved[index].weight if saved else None
+                        goal.weight if goal is not None else None
                     )
                     st.session_state[f"{scope}_assistance_{index}"] = (
-                        saved[index].assistance_kg if saved else None
+                        goal.assistance_kg if goal is not None else None
                     )
-                st.session_state[marker] = saved_values
+                st.session_state[marker] = widget_source
             goals = []
             for index in range(exercise.set_count):
                 weight = st.number_input(
@@ -209,12 +213,10 @@ def choose_starting_loads(result, upcoming, names, references, manager, *, refre
                         except ValueError as exc:
                             st.caption(str(exc))
                             continue
-                        st.session_state[marker] = tuple(
-                            (goal.weight, goal.assistance_kg) for goal in goals
-                        )
+                        st.session_state[marker] = (load_type, tuple(goals))
                     st.caption("Saved. Use Edit starting loads to adjust.")
                 choices[item.plan_exercise_id] = selected_start(item, goals, saved=storage_ready)
-            else:
+            elif matches_saved_convention:
                 choices.pop(item.plan_exercise_id, None)
     if storage_ready and not editing and len(choices) == len(manual):
         # Rebuild immediately after the final save so the setup form disappears.
