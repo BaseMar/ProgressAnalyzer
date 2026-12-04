@@ -37,8 +37,22 @@ def recommendation_notices(item):
         "Source RIR is incomplete. These recorded loads do not confirm an automatic increase.": "Source RIR is incomplete; verify the starting load.",
         "Possible plateau: four comparable executions without output or confirmed reserve improvement. Review rest, technique and recovery; sets are not added automatically.": "Possible plateau: review rest, technique and recovery.",
     }
+    messages = item.notices
+    if item.decision is not None:
+        # Set-scoped notices carry the working slot in their display prefix.
+        filled_sets = tuple(
+            f"Set {target.slot}. "
+            for target in item.decision.targets
+            if target.goal is not None and target.decision.reason_code == "manual_preview_selected"
+        )
+        messages = tuple(
+            notice.explanation
+            for notice in item.decision.notices
+            if notice.code != "required_slot_unresolved"
+            or not notice.explanation.startswith(filled_sets)
+        )
     notices = []
-    for notice in item.notices:
+    for notice in messages:
         if notice.startswith("Source entry #"):
             continue
         if notice.startswith("History contains "):

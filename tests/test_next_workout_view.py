@@ -565,6 +565,42 @@ def test_card_set_rows_keep_output_order_loads_and_missing_values_distinct():
     assert "assistance unknown" in recommendation_sets_html(assisted)
 
 
+def test_partial_preview_clears_only_the_filled_set_warning(engine):
+    original = plan(engine, replace(PRESS, set_count=3))
+    store_execution(engine, original, 1, on(0), (*rows(12, 10), (8, SetLoad("external", 60), 2)))
+    revise(engine, original, on(1), replace(PRESS, set_count=5))
+
+    app = start_overview(engine, on(1), {11: "Press"})
+    warning = "There is no supported target for this required set."
+    missing_row = 'Set {number}</span><span class="recommendation-set-quantity">Unavailable</span>'
+    card = exercise_html(app)
+    original_note = app.code[0].value
+    for number in (4, 5):
+        assert missing_row.format(number=number) in card
+        assert f"Set {number}. {warning}" in card
+        assert f"S{number}: Unavailable" in original_note
+
+    next(field for field in app.number_input if field.label == "Press · Set 4 reps").set_value(9)
+    next(
+        field for field in app.number_input if "Set 4" in field.label and "load" in field.label
+    ).set_value(55.0)
+    next(button for button in app.button if button.label == "Apply to preview").click().run()
+
+    assert not app.exception
+    card = exercise_html(app)
+    assert (
+        'Set 4 · Manual</span><span class="recommendation-set-quantity">9 reps</span>'
+        '<span class="recommendation-set-load">55 kg</span>' in card
+    )
+    assert f"Set 4. {warning}" not in card
+    assert missing_row.format(number=5) in card
+    assert f"Set 5. {warning}" in card
+    assert "The prescription changed and needs a fresh baseline." in card
+    assert app.code[0].value == original_note.replace(
+        "S4: Unavailable", "S4: 55 kg × 9 reps (manual)"
+    )
+
+
 def test_partial_assisted_target_matches_copy_preview_and_clipboard(schedule_data, monkeypatch):
     engine = schedule_data[0]
     plan = seed(schedule_data, planned=replace(PLAN, set_count=2), progression=False)
