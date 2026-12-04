@@ -67,7 +67,7 @@ from services.recommendations import (
     prepare_plan_context,
     recommend_prepared_workout,
 )
-from test_vnext_history_adapter import BASE, START, plan, setup, slot
+from test_vnext_history_adapter import ARM_HOLD, BASE, START, plan, record_arm_day, setup, slot
 from test_vnext_history_adapter import PRESS as SOURCE_PRESS
 from test_vnext_history_adapter import fresh_engine as fresh_engine
 from ui.next_workout_view import recommendation_notices
@@ -318,6 +318,56 @@ def test_deload_and_first_return_keep_real_source_and_never_advance(
     assert [goal.minimum for goal in returned.goals] == [quantity] * 2
     assert returned.evidence_session_ids == (1,)
     assert all(target.status is TargetStatus.PROVISIONAL for target in returned.decision.targets)
+
+
+@pytest.mark.parametrize(
+    ("week", "action", "press_load", "press_rir", "hold_seconds"),
+    [
+        (4, "maintain", 60, 2, 45),
+        (5, "deload", 40, 3, 31),
+        (6, "establish_baseline", 60, 2, 45),
+    ],
+    ids=["ordinary", "deload", "first-return"],
+)
+def test_prepared_arm_day_preserves_mixed_targets_with_legacy_timed_reserve(
+    engine, week, action, press_load, press_rir, hold_seconds
+):
+    version = plan(engine, PRESS, ARM_HOLD, settings=ProgressionSettings(START, 6), name="Arm Day")
+    record_arm_day(engine, version, 1, on(3))
+    if week == 6:
+        record_arm_day(engine, version, 2, on(5), deload=True)
+
+    before = database_fingerprint(engine)
+    preview = recommend_prepared_workout(engine, prepared(engine, version, on(week)))
+    press, hold = preview.exercises
+    assert (press.action, hold.action) == (action, action)
+    assert (press.target_rir, press.target_rir_max) == (press_rir, 4 if week == 5 else None)
+    assert (hold.target_rir, hold.target_rir_max) == (None, None)
+    assert press.required_goals == (SetGoal(press_load, 10, 10, "reps", "external", 0),) * 2
+    assert (
+        hold.required_goals
+        == (SetGoal(5, hold_seconds, hold_seconds, "seconds", "external", 0),) * 2
+    )
+
+    for item, exercise, unit, reserve in (
+        (press, PRESS, MeasurementUnit.REPS, 2),
+        (hold, ARM_HOLD, MeasurementUnit.SECONDS, None),
+    ):
+        exercise_id = exercise.exercise_id
+        assert item.planned_exercise_id == item.actual_exercise_id == exercise_id
+        context = item.decision.context
+        assert context.prescription.unit is unit and context.prescription.target_rir == reserve
+        source = ExecutionSource(1, on(3), exercise_id, exercise_id, time(10))
+        refs = tuple(SetSource(source, exercise_id * 10 + ordinal, ordinal) for ordinal in (1, 2))
+        assert item.decision.primary.evidence == EvidenceRefs((source,), refs)
+        if week >= 5:
+            phase = item.decision.phase_evidence
+            assert phase.source == source
+            assert phase.source_context.prescription == context.prescription
+            if week == 6:
+                performed = ExecutionSource(2, on(5), exercise_id, exercise_id + 10, time(10))
+                assert phase.boundary.performed_deloads == EvidenceRefs((performed,))
+    assert database_fingerprint(engine) == before
 
 
 def test_other_workout_deload_does_not_block_known_return_across_plan_revision(engine):
