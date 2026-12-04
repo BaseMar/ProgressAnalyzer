@@ -21,9 +21,18 @@ from db.training_plans import save_training_plan
 from metrics.utils.recommendation_text import goal_summary
 from models.progression import ExerciseRecommendation, SetGoal
 from models.set_load import SetLoad
-from models.training_plan import ProgressionSettings, TrainingDay
+from models.training_plan import (
+    PlannedExercise,
+    ProgressionSettings,
+    TrainingDay,
+    TrainingPlanDraft,
+)
 from test_plan_schedule import schedule_data as schedule_data
 from test_progression import PLAN
+from test_vnext_engine_integration import PRESS, on, revise, rows, store_execution
+from test_vnext_engine_integration import engine as engine
+from test_vnext_history_adapter import ARM_HOLD, BASE, plan, record_arm_day
+from test_vnext_history_adapter import fresh_engine as fresh_engine
 from ui.utils.recommendation_sets import recommendation_sets_html
 
 START = date(2026, 5, 4)
@@ -122,6 +131,26 @@ def start_app(engine, plan, as_of=AS_OF):
     return app
 
 
+def start_overview(engine, as_of, names):
+    app = AppTest.from_string(
+        """
+import streamlit as st
+from data_manager import DataManager
+from ui.overview_view import OverviewView
+
+engine, as_of, names = st.session_state["fixture"]
+OverviewView(DataManager(engine=engine), names, input_data=None).render(as_of=as_of)
+""",
+        default_timeout=30,
+    )
+    app.session_state["fixture"] = engine, as_of, names
+    app.session_state["overview_tab"] = "Next workout"
+    app.run()
+    assert not app.exception
+    assert not app.error
+    return app
+
+
 def rendered(app):
     return "\n".join(item.value for item in app.markdown)
 
@@ -140,11 +169,24 @@ def test_next_normal_goal_and_evidence_render_without_changing_logged_data(sched
     assert "3 × 6 reps · 62.5 kg" in exercise_html(app)
     assert "RIR ≥ 2" in exercise_html(app)
     assert "Increase load" in exercise_html(app)
-    assert "Based on:" not in exercise_html(app)
+    assert "Based on workouts on 11 May and 18 May" in exercise_html(app)
     assert "session #3" not in exercise_html(app)
     assert not app.dataframe
     with engine.connect() as connection:
         assert connection.execute(select(actual_sets)).mappings().all() == before
+
+
+def test_sources_across_new_year_show_each_date_once_with_its_year(engine):
+    version = save_training_plan(
+        engine,
+        TrainingPlanDraft("Upper", date(2026, 12, 21), (TrainingDay("Upper", 0, (PRESS,)),)),
+    )
+    store_execution(engine, version, 1, date(2027, 1, 4), rows(12))
+    store_execution(engine, version, 2, date(2026, 12, 28), rows(12))
+
+    app = start_overview(engine, date(2027, 1, 11), {11: "Press"})
+    assert "Increase load" in exercise_html(app)
+    assert "Based on workouts on 28 Dec 2026 and 4 Jan 2027</p>" in exercise_html(app)
 
 
 def test_deload_and_return_render_as_different_decisions(schedule_data):
@@ -174,6 +216,142 @@ def test_deload_and_return_render_as_different_decisions(schedule_data):
     assert "Return after deload" in exercise_html(app)
     assert "3 × 10 reps · 60 kg" in exercise_html(app)
     assert "RIR ≥ 2" in exercise_html(app)
+
+
+def test_squat_cites_recorded_source_and_keeps_rir_warning_on_set_three(engine):
+    with engine.begin() as connection:
+        connection.execute(
+            BASE["exercises"].insert().values(exercise_id=14, exercise_name="Barbell Squat")
+        )
+    version = save_training_plan(
+        engine,
+        TrainingPlanDraft(
+            "Synthetic squat",
+            date(2026, 6, 5),
+            (
+                TrainingDay(
+                    "Squat",
+                    4,
+                    (PlannedExercise(14, 3, 5, 8, target_rir=3, weight_increment=2.5),),
+                ),
+            ),
+        ),
+    )
+    load = SetLoad("external", 90)
+    for session, performed, scheduled, reps, reserves in (
+        (3, date(2026, 6, 19), None, 8, (3, 3, 3)),
+        (4, date(2026, 11, 7), date(2026, 11, 6), 6, (3, 3, 3)),
+        (5, date(2026, 11, 13), None, 8, (3, 3, 2)),
+        (6, date(2026, 11, 27), None, 9, (3, 3, 2)),
+    ):
+        store_execution(
+            engine,
+            version,
+            session,
+            performed,
+            tuple((reps, load, rir) for rir in reserves),
+            actual=14,
+            scheduled=scheduled,
+        )
+    app = start_overview(engine, date(2026, 12, 4), {14: "Barbell Squat"})
+    card = exercise_html(app)
+    assert "3 × 8 reps · 90 kg" in card and "RIR ≥ 3" in card
+    assert 'quantity.</p><p class="recommendation-source">Based on the 27 Nov workout</p>' in card
+    assert card.count("The recorded reserve was below the target.") == 1
+    assert "Set 3. The recorded reserve was below the target." in card
+    target = "90 kg · 3 × 8 reps · RIR ≥ 3"
+    assert f"Target: {target}" in app.code[0].value.splitlines()
+    assert "27 Nov" not in app.code[0].value
+    assert f"Next target: 04 Dec: {target}." in rendered(app)
+
+
+@pytest.mark.parametrize(
+    ("week", "label", "load", "seconds", "reserve"),
+    [
+        (4, "Repeat result", 60, 45, "RIR ≥ 2"),
+        (5, "Deload", 40, 31, "RIR 3–4"),
+        (6, "Return after deload", 60, 45, "RIR ≥ 2"),
+    ],
+    ids=["ordinary", "deload", "return"],
+)
+def test_arm_day_cites_ordinary_source_in_each_phase(engine, week, label, load, seconds, reserve):
+    version = plan(engine, PRESS, ARM_HOLD, name="Arm Day", settings=ProgressionSettings(on(0), 6))
+    record_arm_day(engine, version, 1, on(2))
+    with engine.begin() as connection:
+        sets = BASE["workout_sets"]
+        connection.execute(
+            sets.update().where(sets.c.workout_exercise_id == 12).values(duration_seconds=40)
+        )
+    record_arm_day(engine, version, 2, on(3))
+    if week == 6:
+        record_arm_day(engine, version, 3, on(5), deload=True)
+
+    app = start_overview(engine, on(week), {11: "Press", 12: "Dead Hang"})
+    press, hold = exercise_html(app).split('<div class="recommendation-exercise">')[1:]
+    for card in (press, hold):
+        assert label in card
+        assert '<p class="recommendation-source">Based on the 23 Nov workout</p>' in card
+        assert ("Provisional" in card) == (week == 6)
+    assert f"2 × 10 reps · {load} kg" in press and reserve in press
+    assert f"2 × {seconds} s · 5 kg" in hold and "RIR" not in hold
+
+    press_target = f"{load} kg · 2 × 10 reps · {reserve}"
+    hold_target = f"5 kg · 2 × {seconds} s"
+    status = " · Provisional" if week == 6 else ""
+    note = app.code[0].value
+    assert f"Target: {press_target}{status}" in note.splitlines()
+    assert f"Target: {hold_target}{status}" in note.splitlines()
+    assert "Based on" not in note
+    if week != 6:
+        for target in (press_target, hold_target):
+            assert f"Next target: {on(week):%d %b}: {target}." in rendered(app)
+
+
+def test_timed_increase_cites_confirmation_and_ranking_dates(engine):
+    version = plan(engine, ARM_HOLD, name="Arm Day")
+    load = SetLoad("external", 5)
+    for week, duration in enumerate((31, 34, 36, 38)):
+        store_execution(
+            engine,
+            version,
+            week + 1,
+            on(week),
+            rows(duration, 60, load=load, rir="timed"),
+            actual=12,
+        )
+
+    app = start_overview(engine, on(4), {12: "Dead Hang"})
+    card = exercise_html(app)
+    assert "Add time" in card and "43 s" in card
+    assert "Based on workouts on 2 Nov, 9 Nov, 16 Nov and 23 Nov" in card
+
+
+def test_missing_rir_after_plan_change_cites_blocking_session(engine):
+    version = plan(engine, PRESS)
+    store_execution(engine, version, 1, on(0), rows(rir=None))
+    revise(engine, version, on(1), replace(PRESS, target_rir=3))
+
+    app = start_overview(engine, on(1), {11: "Press"})
+    card = exercise_html(app)
+    assert "Starting loads needed" in card
+    assert '<p class="recommendation-source">Source to review: 2 Nov</p>' in card
+    assert "The actual reserve was not recorded for this set." in card
+    assert "Plan: 2 sets, 8–12 reps; RIR: 3" in card
+    assert "recommendation-set-rir" not in card and "60 kg" not in card
+    assert "Choose starting loads" in [expander.label for expander in app.expander]
+    assert (
+        "Target: Starting loads needed. The recorded set does not demonstrate the current required reserve."
+        in app.code[0].value.splitlines()
+    )
+    assert "Source to review" not in app.code[0].value
+
+
+def test_no_recorded_source_omits_source_line(engine):
+    plan(engine, PRESS)
+    app = start_overview(engine, on(0), {11: "Press"})
+    card = exercise_html(app)
+    assert "Starting loads needed" in card
+    assert "recommendation-source" not in card
 
 
 @pytest.mark.parametrize(

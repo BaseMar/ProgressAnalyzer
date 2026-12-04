@@ -13,6 +13,7 @@ from metrics.utils.recommendation_text import (
     needs_starting_loads,
     plan_reference,
     recommendation_note,
+    recommendation_source_text,
 )
 from metrics.workout_template import workout_template, workout_template_limitation
 from models.training_insights import WorkoutPreview
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 def recommendation_notices(item):
-    """Keep actionable caveats compact; source metadata belongs in History."""
+    """Keep actionable caveats compact."""
     replacements = {
         "Set purpose inferred from RIR and order; explicit corrections in History take precedence.": None,
         "Additional load is 0 kg; future body mass is not assumed.": None,
@@ -306,9 +307,13 @@ class NextWorkoutView:
                 f'<div class="recommendation-goal">Plan: {escape(plan_reference(planned))}</div>'
                 + goals
             )
+        source_text = recommendation_source_text(item)
+        source = (
+            f'<p class="recommendation-source">{escape(source_text)}</p>' if source_text else ""
+        )
         return (
             '<div class="recommendation-exercise"><div class="recommendation-exercise-top">'
             f"<div><strong>{escape(self._name(item.actual_exercise_id))}</strong>{original}</div>"
             f'<span class="recommendation-action recommendation-action--{item.action}">{label}</span></div>'
-            f"{goals}<p>{escape(note)}</p>{notices}</div>"
+            f"{goals}<p>{escape(note)}</p>{source}{notices}</div>"
         )
