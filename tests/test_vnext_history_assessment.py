@@ -560,6 +560,17 @@ def test_material_context_change_preserves_c21_limitation_without_claiming_recov
     assert not result.slots[0].severe.unresolved
 
 
+def test_flat_prior_prescription_does_not_claim_severe_history_before_new_baseline():
+    target = replace(UPCOMING, prescription=replace(PRESCRIPTION, target_min=7))
+    history = tuple(reps(session, age, 8) for session, age in enumerate((16, 12, 8), 1))
+    result = assess(*history, context=target)
+    slot = result.slots[0]
+    assert slot.regression.status is Regression.UNKNOWN
+    assert slot.severe.status is SevereStatus.UNKNOWN
+    assert "severe_history_outside_comparable_context" in codes(slot.severe.limitations)
+    assert "severe_history_needs_baseline_review" not in codes(result.restrictions)
+
+
 def test_body_mass_spread_and_gap_boundaries_are_inherited_from_independent_windows():
     samples = tuple(
         recorded(reps(i, age, qty), load=SetLoad("bodyweight", 0, mass))
