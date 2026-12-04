@@ -180,6 +180,50 @@ def goal_summary(item):
     return label
 
 
+def recommendation_source_text(item):
+    """Describe the recorded dates cited by the card's decision."""
+    decision = item.decision
+    if decision is None or item.reason_code == "manual_start_selected":
+        return ""
+    primary = decision.primary
+    review = not item.goals or item.action in ("manual_review", "insufficient_data")
+    if primary.reason_code in ("supported_deload_source", "first_ordinary_baseline"):
+        phase = decision.phase_evidence
+        sources = (phase.source,) if phase and phase.source else ()
+    elif review:
+        sources = primary.evidence.executions
+    else:
+        # A change can cite only affected sets. Other displayed goals can have their own sources.
+        sources = (
+            *primary.evidence.executions,
+            *primary.details.corroboration.executions,
+            *(
+                source
+                for comparison in primary.details.timed_ranking
+                for refs in (comparison.earlier_evidence, comparison.later_evidence)
+                for source in refs.executions
+            ),
+            *(
+                source
+                for target in decision.targets
+                if target.goal is not None and target.status != "manual"
+                for source in target.decision.evidence.executions
+            ),
+        )
+    dates = sorted({source.performed_on for source in sources})
+    if not dates:
+        return ""
+    show_year = any(day.year != item.scheduled_date.year for day in dates)
+    date_format = "%b %Y" if show_year else "%b"
+    labels = [f"{day.day} {day:{date_format}}" for day in dates]
+    if review:
+        label = "Source to review" if len(labels) == 1 else "Sources to review"
+        return f"{label}: {', '.join(labels)}"
+    if len(labels) == 1:
+        return f"Based on the {labels[0]} workout"
+    return f"Based on workouts on {', '.join(labels[:-1])} and {labels[-1]}"
+
+
 def recommendation_note(item):
     if item.reason_code == "manual_start_selected":
         return (
