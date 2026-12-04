@@ -116,10 +116,9 @@ def _expired_severe_coverage_needs_review(days, slot, latest, timed, policy):
     return False
 
 
-def _latest_prior_prescription_is_severe(days, slot, unit, policy):
-    """Keep the hold at a revision while only the prior prescription has usable sets."""
-    window = []
-    measurements = ()
+def _prior_prescription_comparisons(days, slot, policy):
+    """Replay the latest intact prior prescription with a bounded window at each date."""
+    history = []
     context = None
     for day in reversed(days):
         records = _ordinary_sets(
@@ -136,17 +135,23 @@ def _latest_prior_prescription_is_severe(days, slot, unit, policy):
         (source,) = contexts
         if context is not None and context != source:
             break
-        combined = (*records, *measurements)
-        if len(combined) > policy.history.max_executions or slot_settings_problem(
-            combined[-1], combined, policy
-        ):
-            break
-        context, measurements = source, combined
-        window.append(SlotDay(day.history.performed_on, records))
+        context = source
+        history.append(SlotDay(day.history.performed_on, records))
         if day.history.comparison_boundary is not None:
             break
-    finding = assess_regression(tuple(reversed(window)), unit, policy)
-    return any(_severe_by_date(finding))
+    history.reverse()
+    for end, day in enumerate(history, 1):
+        window = []
+        measurements = ()
+        for earlier in reversed(history[max(0, end - policy.history.max_executions) : end]):
+            combined = (*earlier.observations, *measurements)
+            if len(combined) > policy.history.max_executions or slot_settings_problem(
+                combined[-1], combined, policy
+            ):
+                break
+            measurements = combined
+            window.append(earlier)
+        yield day.observations, tuple(reversed(window))
 
 
 def _manual_change(older, newer, changes):
@@ -314,26 +319,17 @@ def _severe_by_date(finding):
             yield drop, confirmed
 
 
-def assess_severe(days, slot, unit, policy, changes, latest_regression):
+def _track_severe(comparisons, unit, policy, changes):
     incidents = []
     resolved = []
     recoveries = []
-    unavailable = []
     previous = ()
     seen = {}
-    known_dates = 0
     timed = unit is MeasurementUnit.SECONDS
-    for index, day in enumerate(days, 1):
-        records = _ordinary_sets(day, slot, policy)
+    for records, window in comparisons:
         if not records:
-            if _unavailable_boundary(day, slot):
-                unavailable.append(day)
-            # A deload neither confirms recovery nor establishes a new ordinary load.
-            if not day.barriers or any(item.code != HistoryReason.DELOAD for item in day.barriers):
-                previous = ()
+            previous = ()
             continue
-        known_dates += 1
-        window, _ = slot_comparison_window(days[:index], slot, policy)
         finding = assess_regression(window, unit, policy)
         by_date = {group.performed_on: group.observations for group in window}
         for drop, confirmed in _severe_by_date(finding):
@@ -351,8 +347,9 @@ def assess_severe(days, slot, unit, policy, changes, latest_regression):
             onset = by_date[drop.latest.execution.performed_on]
             incidents.append(_Incident(drop, original, onset, onset, confirmed))
         remaining = []
+        current_date = source_of(records[0]).execution.performed_on
         for incident in incidents:
-            if incident.drop.latest.execution.performed_on == day.history.performed_on:
+            if incident.drop.latest.execution.performed_on == current_date:
                 remaining.append(incident)
                 continue
             checked = _recover(incident, records, previous, timed, policy, changes)
@@ -364,6 +361,30 @@ def assess_severe(days, slot, unit, policy, changes, latest_regression):
                 remaining.append(checked)
         incidents = remaining
         previous = records
+    return incidents, resolved, recoveries, previous
+
+
+def _ordinary_comparisons(days, records_by_day, slot, policy):
+    for index, (day, records) in enumerate(zip(days, records_by_day, strict=True), 1):
+        if records:
+            window, _ = slot_comparison_window(days[:index], slot, policy)
+            yield records, window
+        # A deload neither confirms recovery nor establishes a new ordinary load.
+        elif not day.barriers or any(item.code != HistoryReason.DELOAD for item in day.barriers):
+            yield (), ()
+
+
+def assess_severe(days, slot, unit, policy, changes, latest_regression):
+    records_by_day = tuple(_ordinary_sets(day, slot, policy) for day in days)
+    incidents, resolved, recoveries, previous = _track_severe(
+        _ordinary_comparisons(days, records_by_day, slot, policy), unit, policy, changes
+    )
+    unavailable = tuple(
+        day
+        for day, records in zip(days, records_by_day, strict=True)
+        if not records and _unavailable_boundary(day, slot)
+    )
+    known_dates = sum(bool(records) for records in records_by_day)
 
     confirmed = tuple(item.drop for item in incidents if item.confirmed)
     uncertain = tuple(item for item in incidents if not item.confirmed)
@@ -401,10 +422,15 @@ def assess_severe(days, slot, unit, policy, changes, latest_regression):
             if latest_regression is not Regression.UNKNOWN
             and all(item.minimum_attained is True for item in previous)
             else (),
-            timed,
+            unit is MeasurementUnit.SECONDS,
             policy,
         )
-        or (not previous and _latest_prior_prescription_is_severe(days, slot, unit, policy))
+        or (
+            not previous
+            and _track_severe(
+                _prior_prescription_comparisons(days, slot, policy), unit, policy, changes
+            )[0]
+        )
     ):
         status = SevereStatus.BASELINE_REVIEW
     elif latest_regression is Regression.UNKNOWN:

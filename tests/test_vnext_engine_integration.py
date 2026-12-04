@@ -1060,6 +1060,54 @@ def test_other_planned_position_does_not_invent_severe_history(engine, other_pos
         assert [ref.set_id for ref in result.decision.primary.evidence.sets] == [201, 202, 203]
 
 
+@pytest.mark.parametrize("last_reps", [6, 11], ids=["still-severe", "genuinely-recovered"])
+def test_rep_range_revision_preserves_severe_review_after_lower_baseline_stabilizes(
+    engine, last_reps
+):
+    exercise = replace(PRESS, target_min=5)
+    original = plan(engine, exercise)
+    for session, repetitions in enumerate((14, 14, 5, 6, 6, 6, last_reps), 1):
+        store_execution(engine, original, session, on(session - 1), rows(repetitions))
+        if session not in (3, 6 if last_reps == 11 else 7):
+            continue
+        (result,) = direct(engine, original, on(session), as_of=on(session - 1)).exercises
+        assert (result.action, result.reason_code) == (
+            "manual_review",
+            "unresolved_severe_regression",
+        )
+        assert result.required_goals == (None, None)
+        drops = result.decision.primary.details.regression
+        assert {(drop.baseline_median, drop.observed, drop.latest.set_id) for drop in drops} >= {
+            (16, 7, 301),
+            (16, 7, 302),
+        }
+        assert {ref.set_id for ref in result.decision.primary.evidence.sets} >= {
+            101,
+            102,
+            201,
+            202,
+            301,
+            302,
+        }
+
+    revision = revise(engine, original, on(7), replace(exercise, target_max=11))
+    (result,) = direct(engine, revision, on(7)).exercises
+    if last_reps == 11:
+        assert (result.action, result.reason_code) == (
+            "establish_baseline",
+            "adapted_prescription_baseline",
+        )
+        assert result.required_goals == (SetGoal(60, 11, 11, "reps", "external", 0),) * 2
+        assert tuple(ref.set_id for ref in result.decision.primary.evidence.sets) == (701, 702)
+        return
+    assert (result.action, result.reason_code) == (
+        "manual_review",
+        "severe_history_needs_baseline_review",
+    )
+    assert result.required_goals == (None, None)
+    assert set(result.evidence_session_ids) == set(range(1, 8))
+
+
 def test_synthetic_semantic_report_and_benchmark_use_read_only_active_routes():
     engine, version = create_fixture(weeks=2)
     try:
