@@ -351,10 +351,10 @@ def test_actual_complete_load_confirmation_rejects_relevant_interruption(kind):
     result = propose(*history)
     assert result.change is None or result.change.action is not Action.INCREASE_WEIGHT
     assert result.load_confirmation.sets == ()
+    assert "load_confirmation_dates_insufficient" in codes(result)
     if kind == "incompatible_intervention":
-        assert "severe_history_needs_baseline_review" in codes(result)
-    else:
-        assert "load_confirmation_dates_insufficient" in codes(result)
+        assert "prescription_changed" in codes(result)
+        assert "severe_history_needs_baseline_review" not in codes(result)
 
 
 def test_complete_confirmation_dates_preserve_all_three_slot_records_and_group_same_day():
