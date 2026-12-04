@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import time, timedelta
+from datetime import date, time, timedelta
 from fractions import Fraction
 from unittest.mock import patch
 
@@ -32,6 +32,7 @@ from models.progression import (
     ProgressionPolicy,
     SetGoal,
 )
+from models.progression_vnext.assessment import Regression
 from models.progression_vnext.context import LoadProgrammingIntent, MeasurementUnit
 from models.progression_vnext.evidence import EvidenceRefs, ExecutionSource, SetSource
 from models.progression_vnext.history import HistoryReason
@@ -46,7 +47,12 @@ from models.progression_vnext.recommendation import (
 )
 from models.set_load import SetLoad
 from models.training_insights import WorkoutPreview
-from models.training_plan import ProgressionSettings
+from models.training_plan import (
+    PlannedExercise,
+    ProgressionSettings,
+    TrainingDay,
+    TrainingPlanDraft,
+)
 from scripts.baseline_fixture import create_fixture
 from scripts.benchmark_project import database_fingerprint
 from scripts.compare_recommendations import (
@@ -885,6 +891,173 @@ def test_sd09_same_records_deload_return_and_post_deload_confirmation_reset(engi
     assert day.comparison_boundary is HistoryReason.DELOAD_RESET
     assert history.confirmation_candidate_dates == (on(6),)
     assert tuple(item.evidence.event.source for item in day.observations) == (fresh,)
+
+
+@pytest.mark.parametrize(
+    ("june_sets", "severe_history"),
+    [
+        pytest.param((), False, id="november-only"),
+        pytest.param(((3, 19, 8, 3),), False, id="single-expired-execution"),
+        pytest.param(
+            ((1, 5, 13, 3), (2, 12, 13, 3), (3, 19, 5, 2)), True, id="expired-severe-decline"
+        ),
+    ],
+)
+def test_squat_expired_history_requires_evidence_of_a_severe_decline(
+    engine, june_sets, severe_history
+):
+    with engine.begin() as conn:
+        conn.execute(
+            BASE["exercises"].insert().values(exercise_id=14, exercise_name="Barbell Squat")
+        )
+    version = save_training_plan(
+        engine,
+        TrainingPlanDraft(
+            "Synthetic squat",
+            date(2026, 6, 5),
+            (
+                TrainingDay(
+                    "Squat",
+                    4,
+                    (PlannedExercise(14, 3, 5, 8, target_rir=3, weight_increment=2.5),),
+                ),
+            ),
+        ),
+    )
+    load = SetLoad("external", 90)
+    for session, day, repetitions, reserve in june_sets:
+        store_execution(
+            engine,
+            version,
+            session,
+            date(2026, 6, day),
+            ((repetitions, load, reserve),) * 3,
+            actual=14,
+        )
+    for session, day, repetitions, reserves in (
+        (4, 7, 6, (3, 3, 3)),
+        (5, 13, 8, (3, 3, 2)),
+        (6, 27, 9, (3, 3, 2)),
+    ):
+        store_execution(
+            engine,
+            version,
+            session,
+            date(2026, 11, day),
+            tuple((repetitions, load, reserve) for reserve in reserves),
+            actual=14,
+            scheduled=date(2026, 11, 6) if day == 7 else None,
+        )
+
+    (result,) = direct(engine, version, date(2026, 12, 4)).exercises
+    if severe_history:
+        (before_expiry,) = direct(engine, version, date(2026, 6, 26)).exercises
+        assert before_expiry.reason_code == "unresolved_severe_regression"
+        assert tuple(ref.set_id for ref in before_expiry.decision.primary.evidence.sets) == (
+            101,
+            102,
+            103,
+            201,
+            202,
+            203,
+            301,
+            302,
+            303,
+        )
+        assert (result.action, result.reason_code) == (
+            "manual_review",
+            "severe_history_needs_baseline_review",
+        )
+        assert result.required_goals == (None, None, None)
+        assert result.evidence_session_ids == (1, 2, 3)
+        assert not result.decision.primary.evidence.sets
+    else:
+        assert (result.action, result.reason_code) == ("maintain", "supported_recorded_maintenance")
+        assert result.required_goals == (SetGoal(90, 8, 8, "reps", "external", 0),) * 3
+        assert result.target_rir == 3
+        assert result.evidence_dates == (date(2026, 11, 27),)
+        assert tuple(ref.set_id for ref in result.decision.primary.evidence.sets) == (601, 602, 603)
+        assert all(target.decision.action is Action.MAINTAIN for target in result.decision.targets)
+        assert result.decision.primary.details.complete_load == EvidenceRefs()
+        (reserve_notice,) = (
+            notice for notice in result.decision.notices if notice.code == "reserve_below_target"
+        )
+        assert reserve_notice.evidence.sets == (result.decision.primary.evidence.sets[2],)
+        assert all(
+            restriction.code != "severe_history_needs_baseline_review"
+            for restriction in result.decision.restrictions
+        )
+
+
+@pytest.mark.parametrize("old_weight", [90, 80], ids=["flat-same-load", "flat-different-load"])
+def test_flat_expired_history_leaves_one_successful_squat_execution_eligible(engine, old_weight):
+    exercise = replace(PRESS, set_count=3, target_min=5, target_rir=3)
+    version = save_training_plan(
+        engine,
+        TrainingPlanDraft(
+            "Squat baseline", date(2026, 6, 5), (TrainingDay("Squat", 4, (exercise,)),)
+        ),
+    )
+    for session, june_day in enumerate((5, 12, 19), 1):
+        store_execution(
+            engine,
+            version,
+            session,
+            date(2026, 6, june_day),
+            ((8, SetLoad("external", old_weight), 3),) * 3,
+        )
+    store_execution(engine, version, 6, date(2026, 11, 27), ((9, SetLoad("external", 90), 4),) * 3)
+
+    (result,) = direct(engine, version, date(2026, 12, 4)).exercises
+    assert (result.action, result.reason_code) == ("increase_reps", "verified_additional_reserve")
+    assert result.required_goals == tuple(
+        SetGoal(90, reps, reps, "reps", "external", 0) for reps in (10, 9, 9)
+    )
+    assert result.target_rir == 3
+    assert [ref.set_id for ref in result.decision.primary.evidence.sets] == [601]
+    context = result.decision.context
+    history = select_history(context, load_history_candidates(engine, context))
+    analysis = analyze_set_history(assess_history(history))
+    assert all(item.regression.status is Regression.UNKNOWN for item in analysis.slots)
+    assert all(
+        item.code != "severe_history_needs_baseline_review" for item in result.decision.restrictions
+    )
+
+
+@pytest.mark.parametrize("other_position", [False, True], ids=["own-only", "other-position"])
+def test_other_planned_position_does_not_invent_severe_history(engine, other_position):
+    exercise = replace(PRESS, set_count=3, target_min=5, target_rir=3)
+    other = replace(exercise, history_key="other-squat-position")
+    row = replace(exercise, exercise_id=13, history_key="accessory-row")
+    version = save_training_plan(
+        engine,
+        TrainingPlanDraft(
+            "Separate squat positions",
+            date(2026, 11, 13),
+            (TrainingDay("Other", 3, (row, other)), TrainingDay("Own", 4, (exercise,))),
+        ),
+    )
+    working_sets = ((8, SetLoad("external", 60), 3),) * 3
+    for session, november_day in enumerate((20, 27), 1):
+        store_execution(engine, version, session, date(2026, 11, november_day), working_sets)
+    if other_position:
+        store_execution(engine, version, 3, date(2026, 12, 3), working_sets)
+
+    (result,) = direct(engine, version, date(2026, 12, 4)).exercises
+    assert all(
+        item.code != "severe_history_needs_baseline_review" for item in result.decision.restrictions
+    )
+    if other_position:
+        assert (result.action, result.reason_code) == (
+            "manual_review",
+            "adaptation_context_unverified",
+        )
+        assert result.required_goals == (None, None, None)
+        assert result.evidence_session_ids == (3,)
+    else:
+        assert (result.action, result.reason_code) == ("maintain", "supported_recorded_maintenance")
+        assert result.required_goals == (SetGoal(60, 8, 8, "reps", "external", 0),) * 3
+        assert [ref.set_id for ref in result.decision.primary.evidence.sets] == [201, 202, 203]
 
 
 def test_synthetic_semantic_report_and_benchmark_use_read_only_active_routes():

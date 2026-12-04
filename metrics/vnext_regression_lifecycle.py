@@ -22,20 +22,20 @@ from models.progression_vnext.history_assessment import (
     SevereAnalysis,
     SevereStatus,
 )
-from models.progression_vnext.performance import MeasuredSet, MeasurementState
+from models.progression_vnext.performance import MeasuredSet, MeasurementState, SlotDay
 
 
 def _slot_limit(code, slot, refs):
     return Restriction(code, RestrictionScope.SET, refs, slot)
 
 
-def _ordinary_sets(day, slot, policy, *, allow_expired_reference=False):
-    expired_reference = (
-        allow_expired_reference
+def _ordinary_sets(day, slot, policy, *, reference_reason=None):
+    reference = (
+        reference_reason is not None
         and bool(day.barriers)
-        and all(reason.code == HistoryReason.EXPIRED for reason in day.barriers)
+        and all(reason.code == reference_reason for reason in day.barriers)
     )
-    if day.barriers and not expired_reference:
+    if day.barriers and not reference:
         return ()
     records = tuple(item.slot(slot) for item in day.executions)
     for item in records:
@@ -47,7 +47,7 @@ def _ordinary_sets(day, slot, policy, *, allow_expired_reference=False):
         evidence = item.assessment.evidence
         source = evidence.observation.source
         if not (
-            expired_reference
+            reference
             and problem == "set_evidence_not_comparable"
             and evidence.classification is EvidenceClass.REFERENCE_ONLY
             and evidence.interpretation.kind in ("working", "timed")
@@ -67,7 +67,7 @@ def _ordinary_sets(day, slot, policy, *, allow_expired_reference=False):
 def _expired_severe_coverage_needs_review(days, slot, latest, timed, policy):
     """Screen for a lost severe baseline without confirming regression from old records."""
     for end, day in enumerate(days):
-        records = _ordinary_sets(day, slot, policy, allow_expired_reference=True)
+        records = _ordinary_sets(day, slot, policy, reference_reason=HistoryReason.EXPIRED)
         if not records:
             continue
         considered = records
@@ -86,7 +86,7 @@ def _expired_severe_coverage_needs_review(days, slot, latest, timed, policy):
                 newest - earlier_date
             ).days > policy.history.max_age_days:
                 break
-            before = _ordinary_sets(earlier, slot, policy, allow_expired_reference=True)
+            before = _ordinary_sets(earlier, slot, policy, reference_reason=HistoryReason.EXPIRED)
             combined = (*before, *considered)
             if (
                 not before
@@ -107,11 +107,46 @@ def _expired_severe_coverage_needs_review(days, slot, latest, timed, policy):
         )
         if not any(drop_from(upper_bound, item, timed, policy)[-1] for item in records):
             continue
-        if slot_settings_problem(latest[-1], (*considered, *latest), policy) or any(
-            drop_from(upper_bound, item, timed, policy)[-1] for item in latest
+        if (
+            not latest
+            or slot_settings_problem(latest[-1], (*considered, *latest), policy)
+            or any(drop_from(upper_bound, item, timed, policy)[-1] for item in latest)
         ):
             return True
     return False
+
+
+def _latest_prior_prescription_is_severe(days, slot, unit, policy):
+    """Keep the hold at a revision while only the prior prescription has usable sets."""
+    window = []
+    measurements = ()
+    context = None
+    for day in reversed(days):
+        records = _ordinary_sets(
+            day, slot, policy, reference_reason=HistoryReason.PRESCRIPTION_CHANGED
+        )
+        if not records:
+            break
+        contexts = {
+            replace(item.observation.evidence.event.context, scheduled_date=None)
+            for item in day.executions
+        }
+        if len(contexts) != 1:
+            break
+        (source,) = contexts
+        if context is not None and context != source:
+            break
+        combined = (*records, *measurements)
+        if len(combined) > policy.history.max_executions or slot_settings_problem(
+            combined[-1], combined, policy
+        ):
+            break
+        context, measurements = source, combined
+        window.append(SlotDay(day.history.performed_on, records))
+        if day.history.comparison_boundary is not None:
+            break
+    finding = assess_regression(tuple(reversed(window)), unit, policy)
+    return any(_severe_by_date(finding))
 
 
 def _manual_change(older, newer, changes):
@@ -359,10 +394,17 @@ def assess_severe(days, slot, unit, policy, changes, latest_regression):
     elif resolved:
         status = SevereStatus.RECOVERED
     elif limits and (
-        latest_regression is Regression.UNKNOWN
-        or not previous
-        or any(item.minimum_attained is not True for item in previous)
-        or _expired_severe_coverage_needs_review(days, slot, previous, timed, policy)
+        _expired_severe_coverage_needs_review(
+            days,
+            slot,
+            previous
+            if latest_regression is not Regression.UNKNOWN
+            and all(item.minimum_attained is True for item in previous)
+            else (),
+            timed,
+            policy,
+        )
+        or (not previous and _latest_prior_prescription_is_severe(days, slot, unit, policy))
     ):
         status = SevereStatus.BASELINE_REVIEW
     elif latest_regression is Regression.UNKNOWN:
