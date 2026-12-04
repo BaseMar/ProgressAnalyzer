@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import datetime, time, timedelta
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy import event, select
 
 from db.bootstrap import bootstrap_database
@@ -14,7 +15,11 @@ from db.plan_schedule import (
 from db.read_cache import read_scope
 from db.recorded_workouts import load_recorded_exercises
 from db.schema import define_base_tables
-from db.session_provenance import clear_retained_session_context
+from db.session_provenance import (
+    clear_retained_session_context,
+    linked_session_provenance,
+    load_retained_session_context,
+)
 from db.set_classifications import classifications
 from db.set_loads import insert_set_load
 from db.training_plans import (
@@ -30,6 +35,7 @@ from metrics.vnext_history import select_history
 from models.progression_vnext.context import (
     ExercisePosition,
     HistoricalPhase,
+    MeasurementUnit,
     Prescription,
     ScheduledPhase,
     UpcomingContext,
@@ -37,8 +43,10 @@ from models.progression_vnext.context import (
 from models.progression_vnext.evidence import (
     Attribution,
     EvidenceClass,
+    ExecutionSource,
     ExerciseOmission,
     RecordedExecution,
+    SetSource,
 )
 from models.progression_vnext.history import HistoryReason
 from models.set_load import SetLoad
@@ -53,6 +61,7 @@ from test_vnext_history import AS_OF
 
 START = AS_OF - timedelta(days=AS_OF.weekday() + 14)
 PRESS = PlannedExercise(11, 2, 8, 12, target_rir=2, history_key="established-history")
+ARM_HOLD = PlannedExercise(12, 2, 30, 60, target_unit="seconds", target_rir=4)
 BASE = define_base_tables().tables
 
 
@@ -105,6 +114,7 @@ def upcoming(engine, source, *, actual=11, exercise_position=1, on=None):
             .one()
         )
     prefix = tuple(e.exercise_id for e in source.draft.days[0].exercises[: exercise_position - 1])
+    unit = MeasurementUnit(target["target_unit"])
     return UpcomingContext(
         actual,
         target["exercise_id"],
@@ -123,7 +133,8 @@ def upcoming(engine, source, *, actual=11, exercise_position=1, on=None):
             target["set_count"],
             target["target_min"],
             target["target_max"],
-            target_rir=target["target_rir"],
+            unit,
+            target["target_rir"] if unit is MeasurementUnit.REPS else None,
         ),
         ScheduledPhase.NORMAL,
         on,
@@ -131,7 +142,8 @@ def upcoming(engine, source, *, actual=11, exercise_position=1, on=None):
     )
 
 
-def record(engine, session, on, *catalog_ids, assigned=None, warmup=False):
+def record(engine, session, on, *catalog_ids, assigned=None, warmup=False, set_values=None):
+    set_values = set_values or {}
     with engine.begin() as connection:
         connection.execute(
             BASE["workout_sessions"]
@@ -156,6 +168,8 @@ def record(engine, session, on, *catalog_ids, assigned=None, warmup=False):
             )
             for ordinal in range(1, 4 if warmup else 3):
                 sid = entry * 10 + ordinal
+                values = {"repetitions": 10, "weight": 60, "rir": 0 if ordinal == 1 else None}
+                values.update(set_values.get(exercise_id, {}))
                 connection.execute(
                     BASE["workout_sets"]
                     .insert()
@@ -163,9 +177,7 @@ def record(engine, session, on, *catalog_ids, assigned=None, warmup=False):
                         set_id=sid,
                         workout_exercise_id=entry,
                         set_number=ordinal,
-                        repetitions=10,
-                        weight=60,
-                        rir=0 if ordinal == 1 else None,
+                        **values,
                     )
                 )
                 connection.execute(
@@ -174,13 +186,74 @@ def record(engine, session, on, *catalog_ids, assigned=None, warmup=False):
                         is_warmup=warmup and ordinal == 1,
                     )
                 )
-                insert_set_load(connection, sid, SetLoad("external", 60))
+                insert_set_load(connection, sid, SetLoad("external", values["weight"]))
     if assigned:
         assign_scheduled_session(engine, slot(engine, assigned, on).day_id, on, session)
 
 
 def by_session(candidates):
     return {item.source.session_id: item for item in candidates}
+
+
+def record_arm_day(engine, version, session, on, *, deload=False):
+    record(
+        engine,
+        session,
+        on,
+        11,
+        12,
+        assigned=version,
+        set_values={
+            11: {"weight": 40 if deload else 60, "rir": 4 if deload else 2},
+            12: {
+                "repetitions": 0,
+                "duration_seconds": 31 if deload else 45,
+                "weight": 5,
+                "rir": None,
+            },
+        },
+    )
+
+
+@pytest.mark.parametrize("retained", [False, True], ids=["live", "retained"])
+def test_adapter_normalizes_timed_historical_reserve_without_changing_provenance(
+    fresh_engine, retained
+):
+    setup(fresh_engine)
+    version = plan(fresh_engine, PRESS, ARM_HOLD, name="Arm Day")
+    record_arm_day(fresh_engine, version, 1, START)
+    if retained:
+        unassign_scheduled_session(
+            fresh_engine, slot(fresh_engine, version, START).day_id, START, 1
+        )
+
+    for position, unit, reserve in (
+        (1, MeasurementUnit.REPS, 2),
+        (2, MeasurementUnit.SECONDS, None),
+    ):
+        exercise_id = 10 + position
+        context = upcoming(fresh_engine, version, actual=exercise_id, exercise_position=position)
+        (execution,) = load_history_candidates(fresh_engine, context)
+        assert isinstance(execution, RecordedExecution)
+        assert execution.context.prescription == context.prescription
+        assert execution.context.prescription.unit is unit
+        assert execution.context.prescription.target_rir == reserve
+        assert execution.context.position == context.position
+        assert execution.context.planned_exercise_id == exercise_id
+        assert execution.context.scheduled_date == START
+        assert execution.attribution is Attribution.UNAMBIGUOUS
+        source = ExecutionSource(1, START, exercise_id, exercise_id, time(10))
+        assert execution.source == source
+        assert tuple(item.source for item in execution.sets) == tuple(
+            SetSource(source, exercise_id * 10 + ordinal, ordinal) for ordinal in (1, 2)
+        )
+
+    if retained:
+        stored = load_retained_session_context(fresh_engine, 1)
+    else:
+        with fresh_engine.connect() as connection:
+            stored = linked_session_provenance(connection, (1,))[1]
+    assert [target["target_rir"] for target in stored["targets"]] == [2, 4]
 
 
 def test_adapter_keeps_exact_ids_raw_fields_and_confirmed_substitution(fresh_engine):

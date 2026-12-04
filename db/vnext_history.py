@@ -118,6 +118,7 @@ def _source_blocks(connection, sources):
 
 
 def _historical_context(source, target, phase, preceding, block):
+    unit = MeasurementUnit(target["target_unit"])
     return HistoricalContext(
         phase=phase,
         planned_exercise_id=target["exercise_id"],
@@ -136,8 +137,8 @@ def _historical_context(source, target, phase, preceding, block):
             target["set_count"],
             target["target_min"],
             target["target_max"],
-            MeasurementUnit(target["target_unit"]),
-            target["target_rir"],
+            unit,
+            target["target_rir"] if unit is MeasurementUnit.REPS else None,
         ),
         scheduled_date=recorded_date(source["scheduled_date"]),
         block=block,
