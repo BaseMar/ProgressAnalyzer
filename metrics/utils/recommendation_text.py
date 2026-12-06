@@ -224,6 +224,28 @@ def recommendation_source_text(item):
     return f"Based on workouts on {', '.join(labels[:-1])} and {labels[-1]}"
 
 
+def repetition_cap_note(item):
+    """Explain which displayed set targets were capped by the plan."""
+    decision = item.decision
+    if decision is None or decision.context.prescription.unit != "reps":
+        return ""
+    capped = [
+        str(target.slot)
+        for target in decision.targets
+        if target.goal is not None
+        and target.decision.reason_code == "recorded_quantity_capped_at_ceiling"
+    ]
+    if not capped:
+        return ""
+    maximum = decision.context.prescription.target_max
+    limit = f"{maximum} {'rep' if maximum == 1 else 'reps'}"
+    if len(capped) == len(decision.targets):
+        return f"The plan caps the target at {limit} per set."
+    if len(capped) == 1:
+        return f"The plan caps set {capped[0]} at {limit}."
+    return f"The plan caps sets {', '.join(capped[:-1])} and {capped[-1]} at {limit}."
+
+
 def recommendation_note(item):
     if item.reason_code == "manual_start_selected":
         return (

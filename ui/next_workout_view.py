@@ -14,6 +14,7 @@ from metrics.utils.recommendation_text import (
     plan_reference,
     recommendation_note,
     recommendation_source_text,
+    repetition_cap_note,
 )
 from metrics.workout_template import workout_template, workout_template_limitation
 from models.training_insights import WorkoutPreview
@@ -312,6 +313,14 @@ class NextWorkoutView:
         goals = recommendation_sets_html(item)
         if item.goals:
             note = recommendation_note(item)
+            if cap_note := repetition_cap_note(item):
+                if item.action == "maintain":
+                    label = "Plan limit"
+                note = (
+                    cap_note
+                    if item.reason_code == "supported_recorded_maintenance"
+                    else f"{note} {cap_note}"
+                )
         else:
             label, note = empty_target_text(item, block)
             if item.decision is None and needs_starting_loads(item, block):
