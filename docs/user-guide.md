@@ -196,8 +196,15 @@ Every exercise is visible directly, with its target and a short instruction.
 Important caveats, such as missing RIR or older history, remain visible.
 Identical sets share one line, for example **3 × 10 reps · 60 kg**. Different
 repetitions, loads, assistance or availability appear in numbered rows.
-Provisional and manual entries are labeled. The common RIR target is shown
-below the sets when supported. Recorded source sessions are available in History.
+**Provisional** targets need a fresh recorded workout to establish a baseline.
+**Manual** targets reflect your selection. The common RIR target appears below
+the sets when supported. **Source** gives the recorded workout date used for
+the target. **Source to review** points to a record behind a block. Open History
+to inspect those sessions.
+
+**Plan limit** explains when the plan caps a maintenance target. A shared
+warning lists the sets with below-target RIR. When you fill a missing set
+through **Apply to preview**, the missing-target warning clears for that set.
 Overview's numeric next action comes from that same preview.
 
 **Copy preview** uses a short note with empty **Time:**, **Result:** and **RIR:**

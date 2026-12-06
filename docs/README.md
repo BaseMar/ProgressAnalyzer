@@ -30,6 +30,9 @@ records the resolutions, current-code gaps, expected semantic changes and
 future implementation gates. The [deployed recommendation rules](progression-rules.md)
 remain the current behavior reference.
 
+The [Phase 5 record](recommendation-engine-implementation-audit.md#phase-5-ui-and-recommendation-explainability)
+summarizes the improvements to Next Workout explanations.
+
 ## Evidence and historical context
 
 The [v1.0.0 release notes](releases/v1.0.0.md) describe the first stable release.

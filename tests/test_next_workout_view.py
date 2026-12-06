@@ -169,7 +169,7 @@ def test_next_normal_goal_and_evidence_render_without_changing_logged_data(sched
     assert "3 × 6 reps · 62.5 kg" in exercise_html(app)
     assert "RIR ≥ 2" in exercise_html(app)
     assert "Increase load" in exercise_html(app)
-    assert "Based on workouts on 11 May and 18 May" in exercise_html(app)
+    assert "Sources: 11 May and 18 May" in exercise_html(app)
     assert "session #3" not in exercise_html(app)
     assert not app.dataframe
     with engine.connect() as connection:
@@ -186,7 +186,7 @@ def test_sources_across_new_year_show_each_date_once_with_its_year(engine):
 
     app = start_overview(engine, date(2027, 1, 11), {11: "Press"})
     assert "Increase load" in exercise_html(app)
-    assert "Based on workouts on 28 Dec 2026 and 4 Jan 2027</p>" in exercise_html(app)
+    assert "Sources: 28 Dec 2026 and 4 Jan 2027</p>" in exercise_html(app)
 
 
 def test_deload_and_return_render_as_different_decisions(schedule_data):
@@ -219,16 +219,28 @@ def test_deload_and_return_render_as_different_decisions(schedule_data):
 
 
 @pytest.mark.parametrize(
-    ("recorded_reps", "label", "note"),
+    ("recorded_reps", "recorded_rir", "label", "note", "affected_sets"),
     [
-        ((9, 9, 9), "Plan limit", "The plan caps the target at 8 reps per set."),
-        ((9, 8, 9), "Plan limit", "The plan caps sets 1 and 3 at 8 reps."),
-        ((8, 8, 8), "Repeat result", "Keep the supported recorded setting and quantity."),
+        (
+            (9, 9, 9),
+            (2, 2, 2),
+            "Plan limit",
+            "The plan caps the target at 8 reps per set.",
+            "sets 1–3",
+        ),
+        ((9, 8, 9), (2, 3, 2), "Plan limit", "The plan caps sets 1 and 3 at 8 reps.", "sets 1, 3"),
+        (
+            (8, 8, 8),
+            (3, 3, 2),
+            "Repeat result",
+            "Keep the supported recorded setting and quantity.",
+            "set 3",
+        ),
     ],
     ids=["all-sets-capped", "some-sets-capped", "ordinary-maintenance"],
 )
 def test_squat_explains_plan_cap_and_keeps_source_and_rir_warning(
-    engine, recorded_reps, label, note
+    engine, recorded_reps, recorded_rir, label, note, affected_sets
 ):
     with engine.begin() as connection:
         connection.execute(
@@ -253,7 +265,7 @@ def test_squat_explains_plan_cap_and_keeps_source_and_rir_warning(
         (3, date(2026, 6, 19), None, (8, 8, 8), (3, 3, 3)),
         (4, date(2026, 11, 7), date(2026, 11, 6), (6, 6, 6), (3, 3, 3)),
         (5, date(2026, 11, 13), None, (8, 8, 8), (3, 3, 2)),
-        (6, date(2026, 11, 27), None, recorded_reps, (3, 3, 2)),
+        (6, date(2026, 11, 27), None, recorded_reps, recorded_rir),
     ):
         store_execution(
             engine,
@@ -268,9 +280,10 @@ def test_squat_explains_plan_cap_and_keeps_source_and_rir_warning(
     card = exercise_html(app)
     assert "3 × 8 reps · 90 kg" in card and "RIR ≥ 3" in card
     assert f'recommendation-action--maintain">{label}</span>' in card
-    assert f'<p>{note}</p><p class="recommendation-source">Based on the 27 Nov workout</p>' in card
-    assert card.count("The recorded reserve was below the target.") == 1
-    assert "Set 3. The recorded reserve was below the target." in card
+    assert f'<p>{note}</p><p class="recommendation-source">Source: 27 Nov</p>' in card
+    assert card.count("Prior RIR below target:") == 1
+    assert f"Prior RIR below target: {affected_sets}." in card
+    assert "The recorded reserve was below the target." not in card
     target = "90 kg · 3 × 8 reps · RIR ≥ 3"
     assert f"Target: {target}" in app.code[0].value.splitlines()
     assert note not in app.code[0].value and "27 Nov" not in app.code[0].value
@@ -310,10 +323,14 @@ def test_arm_day_cites_ordinary_source_in_each_phase(engine, week, label, load, 
     press, hold = exercise_html(app).split('<div class="recommendation-exercise">')[1:]
     for card in (press, hold):
         assert label in card
-        assert '<p class="recommendation-source">Based on the 23 Nov workout</p>' in card
+        assert '<p class="recommendation-source">Source: 23 Nov</p>' in card
         assert ("Provisional" in card) == (week == 6)
+        assert ("Log this workout to set a new baseline." in card) == (week == 6)
+        assert "Restore the last supported ordinary setting" not in card
     assert f"2 × 10 reps · {load} kg" in press and reserve in press
     assert f"2 × {seconds} s · 5 kg" in hold and "RIR" not in hold
+    if week == 6:
+        assert "RIR ≥ 2 · Provisional" in press
 
     press_target = f"{load} kg · 2 × 10 reps · {reserve}"
     hold_target = f"5 kg · 2 × {seconds} s"
@@ -321,7 +338,8 @@ def test_arm_day_cites_ordinary_source_in_each_phase(engine, week, label, load, 
     note = app.code[0].value
     assert f"Target: {press_target}{status}" in note.splitlines()
     assert f"Target: {hold_target}{status}" in note.splitlines()
-    assert "Based on" not in note
+    assert "Source: 23 Nov" not in note
+    assert "Log this workout to set a new baseline." not in note
     if week != 6:
         for target in (press_target, hold_target):
             assert f"Next target: {on(week):%d %b}: {target}." in rendered(app)
@@ -343,7 +361,7 @@ def test_timed_increase_cites_confirmation_and_ranking_dates(engine):
     app = start_overview(engine, on(4), {12: "Dead Hang"})
     card = exercise_html(app)
     assert "Add time" in card and "43 s" in card
-    assert "Based on workouts on 2 Nov, 9 Nov, 16 Nov and 23 Nov" in card
+    assert "Sources: 2 Nov, 9 Nov, 16 Nov and 23 Nov" in card
 
 
 def test_missing_rir_after_plan_change_cites_blocking_session(engine):

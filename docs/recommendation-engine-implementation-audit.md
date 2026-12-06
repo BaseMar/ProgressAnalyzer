@@ -828,6 +828,22 @@ subsequent rolled-back correction left the target at 12 reps (20 queries).
 All targets retained source set 101 and read evaluations left the
 database fingerprints unchanged.
 
+### Phase 5 UI and recommendation explainability
+
+- **5.1** Audited ordinary targets, deload, first return, partial targets and
+  blocked targets in Next Workout and the related previews.
+- **5.2** Added source dates to recommendation cards
+  ([PR #5](https://github.com/BaseMar/ProgressAnalyzer/pull/5)).
+- **5.3** Cleared missing-target warnings for sets filled manually in the preview
+  ([PR #6](https://github.com/BaseMar/ProgressAnalyzer/pull/6)).
+- **5.4** Explained rep caps for affected sets and labeled capped maintenance
+  targets **Plan limit** ([PR #7](https://github.com/BaseMar/ProgressAnalyzer/pull/7)).
+
+The final copy pass shortened source labels and first-return guidance and
+grouped repeated low-RIR warnings by set. The [user guide](user-guide.md#read-the-next-target)
+describes the card. The recommendation policy, target values, set statuses
+and Copy preview format were preserved.
+
 ### Implementation gates
 
 | Phase and objective | Prerequisites | Likely owners, contract and exclusions | Tests, exit and integration dependency |
