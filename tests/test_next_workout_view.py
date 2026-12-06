@@ -218,7 +218,18 @@ def test_deload_and_return_render_as_different_decisions(schedule_data):
     assert "RIR ≥ 2" in exercise_html(app)
 
 
-def test_squat_cites_recorded_source_and_keeps_rir_warning_on_set_three(engine):
+@pytest.mark.parametrize(
+    ("recorded_reps", "label", "note"),
+    [
+        ((9, 9, 9), "Plan limit", "The plan caps the target at 8 reps per set."),
+        ((9, 8, 9), "Plan limit", "The plan caps sets 1 and 3 at 8 reps."),
+        ((8, 8, 8), "Repeat result", "Keep the supported recorded setting and quantity."),
+    ],
+    ids=["all-sets-capped", "some-sets-capped", "ordinary-maintenance"],
+)
+def test_squat_explains_plan_cap_and_keeps_source_and_rir_warning(
+    engine, recorded_reps, label, note
+):
     with engine.begin() as connection:
         connection.execute(
             BASE["exercises"].insert().values(exercise_id=14, exercise_name="Barbell Squat")
@@ -239,30 +250,39 @@ def test_squat_cites_recorded_source_and_keeps_rir_warning_on_set_three(engine):
     )
     load = SetLoad("external", 90)
     for session, performed, scheduled, reps, reserves in (
-        (3, date(2026, 6, 19), None, 8, (3, 3, 3)),
-        (4, date(2026, 11, 7), date(2026, 11, 6), 6, (3, 3, 3)),
-        (5, date(2026, 11, 13), None, 8, (3, 3, 2)),
-        (6, date(2026, 11, 27), None, 9, (3, 3, 2)),
+        (3, date(2026, 6, 19), None, (8, 8, 8), (3, 3, 3)),
+        (4, date(2026, 11, 7), date(2026, 11, 6), (6, 6, 6), (3, 3, 3)),
+        (5, date(2026, 11, 13), None, (8, 8, 8), (3, 3, 2)),
+        (6, date(2026, 11, 27), None, recorded_reps, (3, 3, 2)),
     ):
         store_execution(
             engine,
             version,
             session,
             performed,
-            tuple((reps, load, rir) for rir in reserves),
+            tuple((quantity, load, rir) for quantity, rir in zip(reps, reserves, strict=True)),
             actual=14,
             scheduled=scheduled,
         )
     app = start_overview(engine, date(2026, 12, 4), {14: "Barbell Squat"})
     card = exercise_html(app)
     assert "3 × 8 reps · 90 kg" in card and "RIR ≥ 3" in card
-    assert 'quantity.</p><p class="recommendation-source">Based on the 27 Nov workout</p>' in card
+    assert f'recommendation-action--maintain">{label}</span>' in card
+    assert f'<p>{note}</p><p class="recommendation-source">Based on the 27 Nov workout</p>' in card
     assert card.count("The recorded reserve was below the target.") == 1
     assert "Set 3. The recorded reserve was below the target." in card
     target = "90 kg · 3 × 8 reps · RIR ≥ 3"
     assert f"Target: {target}" in app.code[0].value.splitlines()
-    assert "27 Nov" not in app.code[0].value
+    assert note not in app.code[0].value and "27 Nov" not in app.code[0].value
     assert f"Next target: 04 Dec: {target}." in rendered(app)
+
+
+def test_single_rep_plan_cap_explains_only_the_capped_set(engine):
+    version = plan(engine, replace(PRESS, target_min=1, target_max=1))
+    store_execution(engine, version, 1, on(0), rows(2, 1, rir=1))
+
+    app = start_overview(engine, on(1), {11: "Press"})
+    assert "The plan caps set 1 at 1 rep." in exercise_html(app)
 
 
 @pytest.mark.parametrize(
