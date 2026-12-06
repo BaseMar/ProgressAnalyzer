@@ -16,6 +16,7 @@ from metrics.utils.recommendation_text import (
     recommendation_source_text,
     repetition_cap_note,
 )
+from metrics.vnext_decision_text import reason_text
 from metrics.workout_template import workout_template, workout_template_limitation
 from models.training_insights import WorkoutPreview
 from ui.manual_start import choose_starting_loads, prescription_summary
@@ -53,15 +54,30 @@ def recommendation_notices(item):
             or not notice.explanation.startswith(filled_sets)
         )
     notices = []
+    low_rir_sets = set()
     for notice in messages:
         if notice.startswith("Source entry #"):
             continue
+        prefix, _, detail = notice.partition(". ")
+        slot = prefix.removeprefix("Set ")
+        if prefix.startswith("Set ") and slot.isascii() and slot.isdecimal():
+            if detail == reason_text("reserve_below_target"):
+                low_rir_sets.add(int(slot))
+                continue
         if notice.startswith("History contains "):
             notice = notice.split(". ", 1)[0] + "."
         else:
             notice = replacements.get(notice, notice)
         if notice:
             notices.append(notice)
+    if low_rir_sets:
+        slots = sorted(low_rir_sets)
+        if len(slots) >= 3 and slots[-1] - slots[0] + 1 == len(slots):
+            numbers = f"{slots[0]}–{slots[-1]}"
+        else:
+            numbers = ", ".join(map(str, slots))
+        label = "set" if len(slots) == 1 else "sets"
+        notices.append(f"Prior RIR below target: {label} {numbers}.")
     return tuple(dict.fromkeys(notices))
 
 
@@ -313,6 +329,8 @@ class NextWorkoutView:
         goals = recommendation_sets_html(item)
         if item.goals:
             note = recommendation_note(item)
+            if item.reason_code == "first_ordinary_baseline":
+                note = "Log this workout to set a new baseline."
             if cap_note := repetition_cap_note(item):
                 if item.action == "maintain":
                     label = "Plan limit"

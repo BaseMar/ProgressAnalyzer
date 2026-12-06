@@ -220,8 +220,8 @@ def recommendation_source_text(item):
         label = "Source to review" if len(labels) == 1 else "Sources to review"
         return f"{label}: {', '.join(labels)}"
     if len(labels) == 1:
-        return f"Based on the {labels[0]} workout"
-    return f"Based on workouts on {', '.join(labels[:-1])} and {labels[-1]}"
+        return f"Source: {labels[0]}"
+    return f"Sources: {', '.join(labels[:-1])} and {labels[-1]}"
 
 
 def repetition_cap_note(item):

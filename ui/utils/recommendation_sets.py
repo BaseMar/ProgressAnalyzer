@@ -54,8 +54,7 @@ def recommendation_sets_html(item):
             for index, goal in enumerate(item.goals, 1)
         )
         content = f'<div class="recommendation-set-list">{rows}</div>'
-    if reserve := goal_reserve(item):
-        content += f'<div class="recommendation-set-rir">{escape(reserve)}</div>'
-    if uniform_status:
-        content += f'<div class="recommendation-set-rir">{escape(uniform_status)}</div>'
+    summary = " · ".join(filter(None, (goal_reserve(item), uniform_status)))
+    if summary:
+        content += f'<div class="recommendation-set-rir">{escape(summary)}</div>'
     return content
