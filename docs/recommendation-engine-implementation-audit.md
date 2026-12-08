@@ -1,16 +1,19 @@
 # Recommendation engine implementation audit
 
-**Status.** Phase 4.1, specification and audit only. The repository baseline is
-`13aa3d9ec6437d0936264650ac4abd0b75848c43` on `main`. The deployed version is
-`double-progression-2026-11-v3`. [Deployed rules](progression-rules.md) remain in
-effect. The [vNext policy](progression-policy-vnext.md) is authoritative for
-future behavior, including the owner-approved clarifications C01–C25. The
-owner approved SD01–SD09 as expected change categories. Implementation and
-verification of actual semantic differences are pending.
+**Status.** The active service uses `history-driven-2026-12-vnext`. See the
+[active rules](progression-rules.md) and [Phase 6.1 validation](#phase-61-validation-and-documentation)
+for the deployed behavior and latest checks.
+
+**Phase 4.1 baseline.** The original specification audit reviewed
+`13aa3d9ec6437d0936264650ac4abd0b75848c43` on `main`, when the deployed
+version was `double-progression-2026-11-v3`. The owner approved the
+[vNext policy](progression-policy-vnext.md), including C01–C25 and the expected
+change categories SD01–SD09. The sections below preserve the baseline findings
+and subsequent implementation records.
 
 ## Executive findings
 
-- The current engine usually decides from one latest execution. Configurable
+- The Phase 4.1 engine usually decided from one latest execution. Configurable
   multi-session common-load confirmation and a possible-plateau notice exist.
   Neither supplies the approved per-set continuity, regression or persistent
   plateau model.
@@ -988,3 +991,85 @@ across both commands. The frozen fixture was preserved. Local validation
 covered synthetic SQLite. PostgreSQL and Docker results above are from the
 verified CI baseline. The seven deployed behavior probes used in-memory
 synthetic data through the committed recommendation code.
+
+## Phase 6.1 validation and documentation
+
+The synthetic validation used `origin/main` at
+`863c14164d1bdf57264f5eb4905b1bdcb8d73e84`, the merge of PR #8.
+[The active service](../services/recommendations.py) uses `VNextPolicy` for direct
+and prepared calls and publishes `history-driven-2026-12-vnext`. The
+[default load policy](../models/progression_vnext/policy.py) requires two
+confirmations and [the confirmation gate](../metrics/vnext_load_confirmation.py)
+requires actual complete comparable executions on consecutive qualifying dates.
+The historical v3 comparison continues to use its explicit legacy route.
+
+The maintained rules had retained the v3 version, one-run common-load
+increases, multi-set and multi-step equalization, single-failure reductions,
+single-result duration increases and manual-only descriptions of timed and
+bodyweight deloads. The old history and plateau descriptions also predated
+vNext's context, age, set attribution and span limits. The updated
+[rules](progression-rules.md), [Next Workout guide](user-guide.md#read-the-next-target),
+[policy status](progression-policy-vnext.md) and [documentation index](README.md)
+describe the active behavior. The Phase 4.1 baseline and frozen comparisons
+remain historical records.
+
+### Expected and observed results
+
+All exercise and session identifiers below belong to synthetic fixtures.
+AppTest renders the application card and Copy preview. Source dates are checked
+on the card against the service's execution and set evidence. Copy preview
+carries the target quantities, loads, RIR and visible set statuses.
+
+| Scenario | Expected from the approved policy | Observed on the tested SHA | Status and reproduction |
+| --- | --- | --- | --- |
+| Common external load | With 2 sets of 8–12 reps, RIR 2 and a 2.5 kg step, one ceiling execution at 60 kg holds both sets. Two complete consecutive dates permit one step and reset both sets to 8. | At the same 16 Nov selection, one execution gave `maintain`, 60 kg × 12/12 at RIR 2, Established and sourced to sets 101 and 102 on 2 Nov. Two gave `increase_weight`, 62.5 kg × 8/8 at RIR 2, Established. Set 1 cited 101/201 and set 2 cited 102/202 from 2 and 9 Nov. The card showed **Repeat result** then **Increase load** and the corresponding date or dates. Copy preview agreed on both targets. | **Passed.** [Service confirmation and public routes](../tests/test_vnext_engine_integration.py#L178) and [Next Workout confirmation dates](../tests/test_next_workout_view.py#L162). The same-fixture AppTest replay is described below. |
+| Barbell Squat | Cap above-ceiling ordinary targets and report the affected slots. Low RIR restricts that set. An independent set with extra reserve can gain one rep. | For 9/9/9 at 90 kg, the card showed **Plan limit**, 3 × 8 reps and RIR ≥ 3 from 27 Nov. The warning named set 3 alone. For 9/8/9 the cap named sets 1 and 3. For the mixed result 9@2, 6@4 and 8@3 at 90 kg, **Add a rep** remained primary. Set 1 was capped at 8 and retained its warning, set 2 advanced to 7, and set 3 stayed at 8. Copy preview agreed on 90 kg × 8/7/8 at RIR ≥ 3. | **Passed.** [Squat service evidence](../tests/test_vnext_engine_integration.py#L956), [maintenance AppTest](../tests/test_next_workout_view.py#L242) and [mixed-action AppTest](../tests/test_next_workout_view.py#L293). The last test adds repeatable coverage for the combination of capping and progression. |
+| Dead Hang | Use seconds and preserve source identity when reading an older timed prescription with saved RIR. A single ordinary hold supplies a baseline without the three dates needed for a duration increase. | The Arm Day fixture kept its stored timed target RIR of 4. The adapter returned a seconds prescription without target RIR and preserved source sets 121/122. The service, card and note agreed on 2 × 45 s at 5 kg, Established, with 23 Nov as the card source. Copy preview retained its empty actual RIR entry field. | **Passed.** [Historical adapter](../tests/test_vnext_history_adapter.py#L219), [prepared Arm Day service](../tests/test_vnext_engine_integration.py#L332) and [Arm Day AppTest](../tests/test_next_workout_view.py#L335). |
+| Deload and first return | Reduce the applicable dimension from the last qualifying ordinary session. The first return restores that ordinary baseline provisionally. Performed deload is boundary evidence and adds no ordinary confirmation. | In SD09, two ordinary ceiling sessions were followed by a 40 kg × 12/12 deload at RIR 3–4 and a provisional 60 kg × 12/12 return at RIR 2. Both cited the 30 Nov ordinary session. After recording the deload and one ordinary return, the next preview still held 60 kg. Only the return execution on 14 Dec counted toward the new ordinary window. Arm Day AppTest confirmed the separate phases and note parity for Press at 60 → 40 → 60 kg and Dead Hang at 45 → 31 → 45 s. Deload and the return cited the 23 Nov ordinary record in that fixture. | **Passed.** [Ordinary confirmation reset](../tests/test_vnext_engine_integration.py#L842), [prepared phase targets and sources](../tests/test_vnext_engine_integration.py#L332) and [Arm Day AppTest](../tests/test_next_workout_view.py#L335). |
+| Incomplete set history | A set-count revision retains the attributable sets provisionally, leaves unsourced slots unavailable and permits eligible manual preview entries at their original positions. | Three recorded targets stayed 60 kg × 12/10/8 at RIR 2 with Provisional status. Set 4 started Unavailable. After **Apply to preview**, the card and note showed 55 kg × 9 reps as Manual, while earlier targets and their 2 Nov evidence were retained by the service. In the five-set AppTest, the warning disappeared for set 4 and remained for unset set 5. | **Passed.** [Service adaptation and stale preview guard](../tests/test_vnext_engine_integration.py#L550), [preview-only and clipboard assertions](../tests/test_vnext_engine_integration.py#L591) and [set-scoped warning AppTest](../tests/test_next_workout_view.py#L631). |
+
+For the same-fixture common-load replay, initialize the in-memory SQLite
+fixture with `setup` and `plan(engine, PRESS)` from the linked tests. Save
+`rows(12)` as session 1 with `store_execution` on `on(0)` (2 Nov).
+Evaluate `direct(engine, version, on(2))` and
+`start_overview(engine, on(2), {11: "Press"})`. Add identical session 2 on
+`on(1)` (9 Nov) and repeat both calls at the same `on(2)` selection.
+Supplemental AppTest replays also used identical records for the service and
+view comparisons of Arm Day and its phase transitions, and for the partial
+preview before and after the manual entry. The synthetic database fingerprint
+was stable across each preview. The PostgreSQL application database was
+outside this synthetic run.
+
+### Validation scope and remaining limits
+
+The five scenario comparisons found no discrepancy with the approved rules.
+The app's equipment and context inputs remain the constraints recorded under
+[Phase 4.11 integration](#phase-411-feature-branch-integration). For example,
+the public service receives neither incidental mixed-load intent nor a
+verified assistance step. The [equalization comparison](../tests/test_vnext_engine_integration.py#L701)
+and the [public service action scenarios](../tests/test_vnext_engine_integration.py#L226)
+show the effect. The app can maintain the known targets in these cases. The
+corresponding conditional engine proposals use synthetic capabilities in tests.
+Any expansion of those inputs or change to the rules or frozen fixture
+requires separate review.
+
+Local validation used Python 3.12.2 and synthetic SQLite. The suite below
+includes vNext, Next Workout, workout notes, Training Insights and the frozen
+baseline. PostgreSQL cases require a disposable `TEST_POSTGRES_URL` and were
+skipped locally.
+
+```text
+python -m pytest -p no:cacheprovider -k "vnext or next_workout_view or workout_template or training_insights or project_baseline"
+```
+
+The run returned **893 passed, 65 skipped, 838 deselected**. The mixed-action
+AppTest passed on SQLite. The earlier baseline run of this same selector,
+before adding the test, returned **892 passed, 64 skipped, 838 deselected**.
+Ruff lint and formatting, local documentation links and anchors, and
+`git diff --check` passed.
+
+GitHub Actions for the tested `main` SHA passed 1,794 tests on each of Python
+3.11 and 3.12 with PostgreSQL 16 and zero skips. Docker Compose acceptance passed.
+This run covers the committed SHA. The added mixed-action AppTest and
+documentation are part of the local Phase 6.1 review.
+[GitHub Actions run 47629641982](https://github.com/BaseMar/ProgressAnalyzer/actions/runs/47629641982)
