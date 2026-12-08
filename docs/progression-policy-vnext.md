@@ -1,10 +1,10 @@
-# Approved future recommendation policy
+# Approved vNext recommendation policy
 
-**Status.** Approved future policy. This specification incorporates the owner's
-Phase 4.1 resolutions for C01–C25. Implementation is pending.
-[Deployed recommendation rules](progression-rules.md) describe the current
-application. The [implementation audit](recommendation-engine-implementation-audit.md)
-records deployed behavior, approved resolutions and remaining implementation work.
+**Status.** Active as `history-driven-2026-12-vnext`. This specification
+incorporates the owner's Phase 4.1 resolutions for C01–C25.
+The [recommendation rules](progression-rules.md) describe the deployed behavior
+and equipment inputs. The [implementation audit](recommendation-engine-implementation-audit.md)
+records approved resolutions, integration and observed results.
 
 ## Purpose and boundaries
 
@@ -22,11 +22,10 @@ no physiological diagnosis, numeric fatigue or confidence score, prediction of
 success, or inferred training load from e1RM. It requires no machine learning,
 LLM decisions, background service or new infrastructure.
 
-Reuse Session Provenance, exact-ID matching, scheduling and cache-freshness
-infrastructure. Keep deployed routing and the active rules version through
-Phase 4.10. Integrate the future engine through the public service in Phase 4.11
-and validate semantic changes at the Phase 4.12 release gate. The approved
-implementation scope leaves database schemas, persisted configuration formats,
+The integration reuses Session Provenance, exact-ID matching, scheduling and
+cache-freshness infrastructure. Phase 4.11 routed the public service to vNext,
+and Phase 4.12 recorded the semantic validation. The approved implementation
+scope leaves database schemas, persisted configuration formats,
 authentication and backup operations unchanged. New persistence or a change to
 product policy requires separate owner approval. Use conservative manual
 outcomes when capabilities or evidence cannot support an automatic target.
@@ -537,8 +536,8 @@ Retain unit, quantity range, load convention, assistance and provenance
 semantics. Output a primary action, reason code and deterministic explanation,
 individual set targets/actions/reasons and set-level evidence identifiers,
 exercise-level evidence, target status, target confidence, decision confidence,
-notices/restrictions and a rules version. The implementation introduces the
-future version at integration.
+notices/restrictions and a rules version. The active rules version is
+`history-driven-2026-12-vnext`.
 
 | Status | Example | Target confidence |
 | --- | --- | --- |
@@ -566,7 +565,7 @@ Logical actions are `increase_reps`, `increase_time`, `increase_weight`,
 over transitional naming in existing adapters. Every explanation must refer
 only to evidence used for its decision or an identified secondary observation.
 
-## Future acceptance
+## Acceptance and change control
 
 The implementation must be deterministic for identical inputs, date and version.
 It must prevent future leakage and fabricated history, trace every set target

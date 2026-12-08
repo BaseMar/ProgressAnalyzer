@@ -29,7 +29,7 @@ from models.training_plan import (
 )
 from test_plan_schedule import schedule_data as schedule_data
 from test_progression import PLAN
-from test_vnext_engine_integration import PRESS, on, revise, rows, store_execution
+from test_vnext_engine_integration import PRESS, direct, on, revise, rows, store_execution
 from test_vnext_engine_integration import engine as engine
 from test_vnext_history_adapter import ARM_HOLD, BASE, plan, record_arm_day
 from test_vnext_history_adapter import fresh_engine as fresh_engine
@@ -288,6 +288,31 @@ def test_squat_explains_plan_cap_and_keeps_source_and_rir_warning(
     assert f"Target: {target}" in app.code[0].value.splitlines()
     assert note not in app.code[0].value and "27 Nov" not in app.code[0].value
     assert f"Next target: 04 Dec: {target}." in rendered(app)
+
+
+def test_squat_retains_add_a_rep_when_another_set_is_capped(engine):
+    exercise = replace(PRESS, set_count=3, target_min=5, target_max=8, target_rir=3)
+    version = plan(engine, exercise, name="Squat")
+    load = SetLoad("external", 90)
+    store_execution(engine, version, 1, on(0), ((9, load, 2), (6, load, 4), (8, load, 3)))
+
+    (item,) = direct(engine, version, on(1)).exercises
+    assert item.action == "increase_reps"
+    assert item.required_goals == tuple(
+        SetGoal(90, reps, reps, "reps", "external", 0) for reps in (8, 7, 8)
+    )
+    assert item.target_rir == 3
+    assert [target.status.value for target in item.decision.targets] == ["established"] * 3
+    assert [ref.set_id for ref in item.decision.primary.evidence.sets] == [102]
+
+    app = start_overview(engine, on(1), {11: "Barbell Squat"})
+    card = exercise_html(app)
+    assert "Add a rep" in card and "Plan limit" not in card
+    assert "7 reps" in card and "RIR ≥ 3" in card
+    assert "The plan caps set 1 at 8 reps." in card
+    assert "Prior RIR below target: set 1." in card
+    assert "Source: 2 Nov" in card
+    assert "Target: 90 kg · 8 / 7 / 8 reps · RIR ≥ 3" in app.code[0].value.splitlines()
 
 
 def test_single_rep_plan_cap_explains_only_the_capped_set(engine):

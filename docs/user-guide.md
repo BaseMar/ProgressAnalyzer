@@ -151,8 +151,10 @@ historical loads.
 
 Saving a new plan selects it automatically and updates muscle targets.
 For an exercise without usable history, **Choose starting loads** provides a
-remembered fallback. Recorded exercise history, including unlinked sessions,
-can establish ordinary progression. Links identify plan execution and deloads.
+remembered fallback. Recorded exercise history can establish ordinary
+progression when its context and working sets are verifiable. This includes
+unlinked sessions with compatible retained provenance. Links identify plan
+execution and deloads.
 A block calendar is needed for automatic deloads;
 ordinary progression also works without it.
 
@@ -196,30 +198,44 @@ Every exercise is visible directly, with its target and a short instruction.
 Important caveats, such as missing RIR or older history, remain visible.
 Identical sets share one line, for example **3 × 10 reps · 60 kg**. Different
 repetitions, loads, assistance or availability appear in numbered rows.
-**Provisional** targets need a fresh recorded workout to establish a baseline.
-**Manual** targets reflect your selection. The common RIR target appears below
-the sets when supported. **Source** gives the recorded workout date used for
-the target. **Source to review** points to a record behind a block. Open History
-to inspect those sessions.
+**Provisional** targets need verification through fresh recorded ordinary work.
+**Manual** targets reflect your selection. **Unavailable** identifies a set
+without a target. The common RIR target appears below the sets when supported.
+Timed targets use seconds without a target RIR. **Source** or **Sources** gives
+the recorded dates used for the target. **Source to review** or
+**Sources to review** identifies the evidence behind a block. Open History to
+inspect those sessions.
 
-**Plan limit** explains when the plan caps a maintenance target. A shared
-warning lists the sets with below-target RIR. When you fill a missing set
-through **Apply to preview**, the missing-target warning clears for that set.
-Overview's numeric next action comes from that same preview.
+**Plan limit** labels a maintenance target capped by the plan. The explanation
+identifies any capped sets when the cap applies to part of the exercise. An
+independently progressing set can keep the **Add a rep** action. A single
+warning lists the sets with recorded RIR below target. When you fill a missing
+set through **Apply to preview**, the missing-target warning clears for that
+set. Overview's numeric next action comes from that same preview.
 
 **Copy preview** uses a short note with empty **Time:**, **Result:** and **RIR:**
 lines. Fill in actual values after training, including **Assistance (kg):** when
-present. **Target:** shows the calculated recommendation or explains why it is
-unavailable. **Plan:** shows the ordinary prescription separately. TXT import
+present. **Target:** shows the same set values and statuses as the card or
+explains why the recommendation is unavailable. The card carries the source
+dates. **Plan:** shows the ordinary prescription separately. TXT import
 treats **Plan:** and **Target:** as reference text. The copy control is unavailable
 when an exercise mixes load conventions that the format cannot represent.
 
 Recommendations use recent records from the exact selected exercise with
 verified context and working-set attribution. A renamed workout can keep
-compatible history. A changed exercise order or prescription requires fresh
-verification. A supported first return uses the last compatible ordinary
-targets provisionally. Missing reserve or equipment information can block
-increases while independent supported targets remain visible.
+compatible history. Two consecutive qualifying workouts on separate dates
+are required for a common-load increase. Each must reach or exceed the upper
+bound in every required set at the matching load and required reserve. Missing reserve
+or equipment information can block increases while independent supported
+targets remain visible. A changed exercise order or prescription requires
+fresh verification.
+
+Deload uses the last supported ordinary session in the applicable cycle as
+its source. A supported first return also uses ordinary evidence and shows
+provisional targets. Record the return workout to establish a fresh baseline.
+Progression confirmations start again with recorded ordinary work after
+the deload.
+
 Starting-load selection is available for eligible exercises in ordinary training,
 including plans without a configured block. Detailed recorded references remain
 available in **Choose starting loads**. Complete manual choices are saved, and
@@ -234,8 +250,8 @@ the qualifying history in the recommendation policy.
 
 Selecting **Use a confirmed alternative** previews that exercise's own history.
 The selection does not edit the plan or confirm a future exercise replacement.
-For load equalization, failure corrections, deloads and bodyweight limits, use
-the [approved vNext recommendation policy](progression-policy-vnext.md).
+For details on progression, deload and manual outcomes, see the
+[active recommendation rules](progression-rules.md).
 
 ## Recording and importing workouts
 

@@ -22,16 +22,18 @@ owner; summaries link to it instead of copying detailed rules or commands.
 | Run tests, lint/format checks or update dependencies | [Development tools](development-tools.md) |
 | Write consistent English copy, comments and terminology | [Language guide](language-style-guide.md) |
 
-## Approved future recommendation engine
+## Recommendation engine and validation
 
-The [vNext policy specification](progression-policy-vnext.md) incorporates
-the owner's approved clarifications. The [Phase 4.1 implementation audit](recommendation-engine-implementation-audit.md)
-records the resolutions, current-code gaps, expected semantic changes and
-future implementation gates. The [deployed recommendation rules](progression-rules.md)
-remain the current behavior reference.
+The [recommendation rules](progression-rules.md) describe the active vNext
+engine and the capabilities the app supplies. The
+[vNext policy specification](progression-policy-vnext.md) defines the approved
+rules. The [implementation audit](recommendation-engine-implementation-audit.md)
+records the old baseline, integration decisions and observed results.
 
 The [Phase 5 record](recommendation-engine-implementation-audit.md#phase-5-ui-and-recommendation-explainability)
-summarizes the improvements to Next Workout explanations.
+summarizes the improvements to Next Workout explanations. The
+[Phase 6.1 validation](recommendation-engine-implementation-audit.md#phase-61-validation-and-documentation)
+records a synthetic replay of the active service and preview.
 
 ## Evidence and historical context
 
