@@ -199,10 +199,25 @@ def test_strength_panel_uses_cached_session_values_and_ranking_windows():
     assert app.metric[1].value == f"{trend.change_pct:+.2f}%"
     assert app.metric[2].value == "4" and not app.dataframe
     chart = json.loads(app.get("plotly_chart")[0].proto.spec)
-    assert chart["data"][0]["y"] == [
-        point["estimated_1rm"] for point in metrics["per_exercise"][1]["per_session_1rm"]
-    ]
+    estimates = [point["estimated_1rm"] for point in metrics["per_exercise"][1]["per_session_1rm"]]
+    assert chart["data"][0]["y"] == [*estimates[:3], None, estimates[3]]
     assert not app.caption
+
+
+def test_exercise_charts_break_lines_only_after_more_than_two_weeks():
+    recorded = data(
+        entry(1, date(2026, 10, 5)),
+        entry(2, date(2026, 10, 19)),
+        entry(3, date(2026, 11, 3)),
+        entry(4, date(2026, 11, 10)),
+    )
+    app = exercise_app(recorded, "All")
+    history, strength = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
+    for trace in [*history["data"], *strength["data"]]:
+        assert trace["mode"] == "lines+markers" and trace["connectgaps"] is False
+        assert trace["x"] == [0, 1, None, 2, 3]
+        assert [index for index, value in enumerate(trace["y"]) if value is None] == [2]
+        assert len(trace["customdata"]) == 5 and trace["customdata"][2] is None
 
 
 @pytest.mark.parametrize("kind", ["bodyweight", "timed", "deload", "mixed_convention"])

@@ -7,7 +7,18 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from metrics.load_metrics import describe_load
+from metrics.utils.dates import to_date
 from ui.utils.ui_helpers import ACCENT, MUTED, PLOTLY_LAYOUT
+
+
+def session_positions_with_gaps(dates):
+    """Insert a Plotly line break before sessions more than 14 days apart."""
+    positions = []
+    for index, current in enumerate(dates):
+        if index > 0 and (current - dates[index - 1]).days > 14:
+            positions.append(None)
+        positions.append(index)
+    return positions
 
 
 def load_history_chart(points, *, workload=False):
@@ -150,10 +161,10 @@ def mean_load_history_chart(points):
         "assisted_bodyweight": "Assisted bodyweight",
     }
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.16)
-    x = list(range(len(ordered)))
-    labels = [
-        f"{pd.Timestamp(sessions[sid][0]['date']):%d %b %Y} - session #{sid}" for sid in ordered
-    ]
+    dates = [to_date(sessions[sid][0]["date"]) for sid in ordered]
+    x = session_positions_with_gaps(dates)
+    labels = [f"{day:%d %b %Y} - session #{sid}" for day, sid in zip(dates, ordered)]
+    hover_labels = [labels[index] if index is not None else None for index in x]
     for kind in kinds:
         quantities, loads = [], []
         for sid in ordered:
@@ -171,7 +182,7 @@ def mean_load_history_chart(points):
             fig.add_trace(
                 go.Scatter(
                     x=x,
-                    y=values,
+                    y=[values[index] if index is not None else None for index in x],
                     name=names.get(kind, kind) if len(kinds) > 1 else label,
                     legendgroup=kind,
                     showlegend=len(kinds) > 1 and row == 1,
@@ -188,7 +199,7 @@ def mean_load_history_chart(points):
                         if len(kinds) > 1
                         else "solid",
                     ),
-                    customdata=labels,
+                    customdata=hover_labels,
                     hovertemplate="%{customdata}<br>"
                     + names.get(kind, kind)
                     + "<br>"
@@ -202,12 +213,12 @@ def mean_load_history_chart(points):
     fig.update_yaxes(title_text=load_label, row=2, col=1)
     fig.update_layout(**PLOTLY_LAYOUT)
     fig.update_layout(height=420, margin=dict(l=8, r=8, t=20, b=8), showlegend=len(kinds) > 1)
-    step = max(1, (len(x) + 4) // 5)
-    ticks = sorted(set([*x[::step], x[-1]]))
+    step = max(1, (len(dates) + 4) // 5)
+    ticks = sorted({*range(0, len(dates), step), len(dates) - 1})
     fig.update_xaxes(
         tickmode="array",
         tickvals=ticks,
-        ticktext=[f"{pd.Timestamp(sessions[ordered[i]][0]['date']):%d %b}" for i in ticks],
+        ticktext=[f"{dates[index]:%d %b}" for index in ticks],
     )
     fig.update_xaxes(title_text="Recorded session", row=2, col=1)
     return fig

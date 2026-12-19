@@ -13,6 +13,7 @@ from metrics.load_metrics import describe_load
 from metrics.progress_ranking import rank_exercise_progress
 from metrics.recorded_progress import compare_recorded_exercise
 from metrics.utils.dates import to_date
+from ui.utils.load_charts import session_positions_with_gaps
 from ui.utils.ui_helpers import ACCENT, PLOTLY_LAYOUT, section_header
 
 
@@ -138,15 +139,20 @@ def render_estimated_strength(exercise_id, exercise, *, as_of=None):
 
 
 def _strength_chart(points):
+    dates = [to_date(point["date"]) for point in points]
+    x = session_positions_with_gaps(dates)
     fig = go.Figure(
         go.Scatter(
-            x=list(range(len(points))),
-            y=[point["estimated_1rm"] for point in points],
+            x=x,
+            y=[points[index]["estimated_1rm"] if index is not None else None for index in x],
             mode="lines+markers",
             line=dict(color=ACCENT),
             connectgaps=False,
             customdata=[
-                [to_date(point["date"]).isoformat(), point["session_id"]] for point in points
+                [dates[index].isoformat(), points[index]["session_id"]]
+                if index is not None
+                else None
+                for index in x
             ],
             hovertemplate="%{customdata[0]} · session #%{customdata[1]}<br>"
             "Estimated 1RM: %{y:g} kg<extra></extra>",
@@ -160,7 +166,7 @@ def _strength_chart(points):
         title_text="Recorded session",
         tickmode="array",
         tickvals=ticks,
-        ticktext=[f"{to_date(points[index]['date']):%d %b}" for index in ticks],
+        ticktext=[f"{dates[index]:%d %b}" for index in ticks],
     )
     fig.update_yaxes(title_text="Estimated 1RM (kg)")
     return fig
